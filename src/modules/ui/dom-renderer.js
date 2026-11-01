@@ -13,7 +13,7 @@ let dataFields = [];
 
 export function initTable(allEntries, storedEntrySchema = {}) {
     const schema = deriveEntrySchema(allEntries, storedEntrySchema);
-    dataFields = deriveRenderableFields(allEntries, schema.fields);
+    dataFields = deriveRenderableFields(schema.fields);
     renderTableHeader(dataFields);
     return schema;
 }
@@ -108,15 +108,15 @@ function deriveEntrySchema(allEntries, storedEntrySchema) {
     const storedFields = Array.isArray(storedEntrySchema.fields)
         ? storedEntrySchema.fields
         : [];
+    const formFieldNames = [...addForm.elements]
+        .map((control) => control.name)
+        .filter((name) => name && name !== identityName);
     const fields = storedFields.length
         ? mergeDiscoveredFields(storedFields, [...fieldNames])
-        : discoverInitialFieldOrder(
-              allEntries,
-              [...fieldNames],
-              identityName,
-          ).map(
-              (name) => ({ name, render: true }),
-          );
+        : [...new Set([...formFieldNames, ...fieldNames])].map((name) => ({
+              name,
+              render: true,
+          }));
 
     return {
         identity: { name: "uuid", render: false },
@@ -136,106 +136,23 @@ function mergeDiscoveredFields(storedFields, discoveredFieldNames) {
     return [...fieldsByName.values()];
 }
 
-function deriveRenderableFields(allEntries, schemaFields) {
+function deriveRenderableFields(schemaFields) {
     return schemaFields.filter((field) => field.render).map(({ name }) => {
-        const values = allEntries
-            .map(([, entryValues]) => entryValues[name])
-            .filter((value) => value !== undefined && value !== null);
         const sourceControl = [...addForm.elements].find(
             (control) => control.name === name,
         );
-        const valueType = inferValueType(values, sourceControl);
+        const valueType = sourceControl?.dataset.valueType || "string";
 
         return {
             name,
             label: getFieldLabel(name),
             valueType,
-            editorType: inferEditorType(sourceControl, valueType),
+            editorType:
+                sourceControl?.tagName === "SELECT"
+                    ? "select"
+                    : sourceControl?.type || "text",
         };
     });
-}
-
-function discoverInitialFieldOrder(
-    allEntries,
-    discoveredFieldNames,
-    identityName,
-) {
-    const mostCompleteEntry = allEntries.reduce(
-        (mostComplete, [, entryValues]) =>
-            Object.keys(entryValues).length > Object.keys(mostComplete).length
-                ? entryValues
-                : mostComplete,
-        {},
-    );
-    const observedFieldNames = mergeFieldNames(
-        Object.keys(mostCompleteEntry).filter(
-            (name) => name !== identityName,
-        ),
-        discoveredFieldNames,
-    );
-    const formFieldNames = [...addForm.elements]
-        .map((control) => control.name)
-        .filter(Boolean);
-
-    return insertMissingFieldsByNeighbors(observedFieldNames, formFieldNames);
-}
-
-function mergeFieldNames(preferredFieldNames, additionalFieldNames) {
-    return [...new Set([...preferredFieldNames, ...additionalFieldNames])];
-}
-
-function insertMissingFieldsByNeighbors(fieldNames, suggestedOrder) {
-    const orderedFieldNames = [...fieldNames];
-
-    for (const [index, fieldName] of suggestedOrder.entries()) {
-        if (orderedFieldNames.includes(fieldName)) continue;
-
-        const nextKnownField = suggestedOrder
-            .slice(index + 1)
-            .find((name) => orderedFieldNames.includes(name));
-        if (nextKnownField) {
-            orderedFieldNames.splice(
-                orderedFieldNames.indexOf(nextKnownField),
-                0,
-                fieldName,
-            );
-            continue;
-        }
-
-        const previousKnownField = suggestedOrder
-            .slice(0, index)
-            .reverse()
-            .find((name) => orderedFieldNames.includes(name));
-        const insertionIndex = previousKnownField
-            ? orderedFieldNames.indexOf(previousKnownField) + 1
-            : orderedFieldNames.length;
-        orderedFieldNames.splice(insertionIndex, 0, fieldName);
-    }
-
-    return orderedFieldNames;
-}
-
-function inferValueType(values, sourceControl) {
-    if (values.length === 0) {
-        return sourceControl?.type === "checkbox" ? "boolean" : "string";
-    }
-
-    const valueTypes = new Set(
-        values.map((value) => {
-            if (Array.isArray(value)) return "array";
-            return typeof value;
-        }),
-    );
-    return valueTypes.size === 1 ? valueTypes.values().next().value : "string";
-}
-
-function inferEditorType(sourceControl, valueType) {
-    if (sourceControl?.tagName === "SELECT") return "select";
-    if (valueType === "boolean") return "checkbox";
-    if (valueType === "object" || valueType === "array") return "textarea";
-    if (valueType === "number") return "number";
-    if (sourceControl?.type) return sourceControl.type;
-    return "text";
 }
 
 function renderTableHeader(fields) {

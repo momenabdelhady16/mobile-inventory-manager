@@ -104,7 +104,7 @@ function createEditor(
         return select;
     }
 
-    return createFieldInput({
+    const input = createFieldInput({
         id: `edit-${field.name}`,
         name: field.name,
         type: field.editorType,
@@ -114,6 +114,15 @@ function createEditor(
         label: field.label,
         required: sourceControl?.required ?? false,
     });
+    for (const attributeName of ["min", "max", "step"]) {
+        if (sourceControl?.hasAttribute(attributeName)) {
+            input.setAttribute(
+                attributeName,
+                sourceControl.getAttribute(attributeName),
+            );
+        }
+    }
+    return input;
 }
 
 function copySelectMetadata(sourceControl, select) {

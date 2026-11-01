@@ -29,15 +29,18 @@ A browser-based inventory manager for a mobile phone shop, built with HTML, CSS,
 | Light/dark theme toggle | Implemented | The choice is not saved across reloads |
 | Responsive layout | Implemented | Desktop table, tablet horizontal scroll, mobile cards |
 | Output summary and empty state | Implemented | Live count of inventory entries and a message when there are no entries |
-| Input validation | Partial | HTML `required` attributes on model, price, and quantity; no broader inventory rules yet |
+| Input validation | Partial | Native constraints cover required values, non-negative prices with decimals, and non-negative whole-number quantities; broader inventory rules are not implemented |
 | Automated tests | Not implemented | `src/modules/test/test.js` is empty |
 | Search and filtering | Not implemented | No search or filter UI or logic |
 | Real database | Planned | The app currently uses `localStorage` only |
 
 ## What's New
 
-- **Data-driven inventory columns and order:** at startup, the UI inspects stored entries and reconciles their fields with a readable schema descriptor. The descriptor lists fields in order and marks each as rendered or hidden, so a missing value does not move a column and data-only fields can stay out of the table. Newly discovered fields are appended and rendered by default.
-- **Generic field rendering and editing:** field labels are generated from field names, and edit controls are chosen from the stored values and any matching add-form control. Values of different types receive suitable editors where their type can be inferred.
+- **Numeric inventory values:** `price` and `quantity` are stored as numbers instead of strings. Legacy non-empty string values are converted in memory at load time; storage is not rewritten until the entry is saved again, and legacy negative or fractional values are not rejected during migration.
+- **Native numeric validation:** the add form marks both numeric controls with `data-value-type="number"` and `min="0"`; price uses `step="any"` and quantity uses `step="1"`. Edit inputs copy the matching control's `min`, `max`, and `step` (plus `required` and the value type), so the browser enforces the same rules in both forms.
+- **Predictable reset:** the add form clears after a successful save. Clicking Reset, or the reset that follows an add, restores the brand placeholder and rebuilds the model select with the placeholder as its only option.
+- **Data-driven inventory columns and order:** at startup, the UI reconciles stored entries with a readable schema descriptor. The descriptor lists fields in order and marks each as rendered or hidden, so a missing value does not move a column and data-only fields can stay out of the table. When no descriptor exists yet, the initial order follows the named controls in the add form, then any other fields found in stored entries; newly discovered fields are appended with `render: true`.
+- **Direct field types from the add form:** labels are still generated from field names. `valueType` now comes from the matching add-form control's `data-value-type` (falling back to `string`), and the editor type is `select` for a SELECT or the control's `type` (falling back to `text`). Stored values are no longer inspected to infer types.
 - **Clear identity naming:** `uuid`/`UUID` refers only to an inventory entry's identifier; `record` refers to its table row (`<tr>`). Row actions use the UUID carried by the interacted-with record instead of searching the table for a row by UUID.
 - **Named row actions:** each action button is selected by its `data-action` role inside its template, and its screen-reader label is associated with that role. Reordering the action definitions does not pair a button with another action's label.
 - **Focused row-rendering helpers:** `createRecordRow()` coordinates row creation, data-cell rendering, and action buttons. Separate helpers build display cells, edit cells, and action labels; `createEditor()` remains the general editor factory for selects and other input types.
@@ -50,15 +53,17 @@ The add form still defines its input controls in `index.html`. A new field store
 ### Form and table
 
 - Entry form with brand, model, price, and quantity.
+- `price` and `quantity` are stored as numbers. Price accepts zero and decimal values but rejects negatives; quantity accepts zero and whole numbers but rejects negatives and fractions. The constraints are declared on the add-form controls and copied to inline edit controls, so the browser enforces them in both places.
 - Inventory table columns are discovered from the stored entry fields at startup. Headers and responsive cell labels are generated from those field names, and the populated `<tr>` is called `record` and carries its UUID in `data-uuid`. Raw values are passed as `entryData`/`entryValues`.
 - A summary above the table counts inventory entries, not physical phones: `0 inventory entries.`, `1 inventory entry.`, or `X inventory entries.` Each entry is one table row, and its `quantity` is not included in this count. The summary uses the hint color.
 - When there are no entries, the table is hidden and `No mobiles to show!` is shown in the empty color.
-- Rows use one field list derived at startup from the stored schema descriptor and the union of fields in stored entries. The descriptor's `fields` array defines the sequence; each item has a `name` and `render` flag. `identity` describes the UUID and marks it as not rendered. When no descriptor exists yet, the initial order is inferred from the most complete entry and supplemented with add-form order for fields missing from stored data. New fields are appended with `render: true`; missing values stay blank without removing or moving their columns.
+- Rows use one field list derived at startup from the stored schema descriptor and the union of fields in stored entries. The descriptor's `fields` array defines the sequence; each item has a `name` and `render` flag. `identity` describes the UUID and marks it as not rendered. When no descriptor exists yet, the initial order is the named controls in `#add-form` in DOM order (brand, model, price, and quantity at startup), followed by any other field names found in stored entries. New fields are appended with `render: true`; missing values stay blank without removing or moving their columns.
 
 ### Save, edit, cancel, and delete
 
-- **Save:** the same `save()` operation handles both create and update. The form's `submit` event builds `entryData` from `FormData` and passes it to `save`. When no UUID is supplied, `main.js` creates one through `crypto.randomUUID()`.
-- **Edit:** the edit button turns the row into inputs. **Done** submits the edit form with the row's existing UUID, so updates use the same upsert path as additions.
+- **Save:** the same `save()` operation handles both create and update. The submitting form's values are read from `FormData`; controls with `data-value-type="number"` and a non-empty value are converted to numbers. When no UUID is supplied, `main.js` creates one through `crypto.randomUUID()`. After a successful add, the add form is reset; a failed save leaves it unchanged.
+- **Reset:** clicking Reset clears the add form, restores the brand placeholder, and rebuilds the model select with an empty brand so it contains only its placeholder. The reset after a successful add uses this same path.
+- **Edit:** the edit button turns the row into inputs. The edit inputs copy `min`, `max`, `step`, `required`, and the value type from the matching add-form control, so the same native constraints apply. **Done** submits the edit form with the row's existing UUID, so updates use the same upsert path as additions.
 - **Cancel:** re-renders the stored entry values as text.
 - **Delete:** `deleteEntry()` removes the inventory entry from storage and from the in-memory `Map`, then passes the interacted-with `record` (`<tr>`) to `removeRecord()`. Storage deletion and record removal have separate names.
 - Only one `record` can be in edit mode at a time (`editingRecord`). Opening a second record first cancels the first.
@@ -104,14 +109,14 @@ Model names were checked against official manufacturer pages (October 2026):
 ## Known Limitations
 
 - **No automated tests.** `test.js` is empty. `main.js` imports it, but the import is unused.
-- **Incomplete validation.** Model, price, and quantity are required; price and quantity have no `min` or `step`. There are no broader inventory-specific rules yet.
+- **Incomplete validation.** Native constraints cover required fields, non-negative prices with decimals, and non-negative whole-number quantities. There are no broader inventory-specific rules yet.
 - **The theme preference is not saved.** There is no persistence for it.
-- **Persistence is temporary.** `storage.js` wraps `localStorage`, including the `DB` object used for seed catalogs. This is the current persistence adapter, not the planned database; the migration is a separate future change.
+- **Persistence is temporary.** `storage.js` wraps `localStorage`. The `storage` object handles inventory entries and the entry schema; `DB` is kept for seed catalogs and the legacy field-order key. This is the current persistence adapter, not the planned database; the migration is a separate future change.
 - **Seed lists are reset on every startup.** `initMemory()` removes the stored brand and model lists and writes the source-defined ones again, so they are not editable persistent catalogs.
 - **The catalog is not exhaustive.** It is a curated set of recent flagship models from the represented families. Foldables, budget/e-series models, “R” variants, and regional-only editions are excluded.
 - **Catalog renames are not migrated.** Existing storage keys are unchanged and stored entries keep their original brand/model strings. Display is unaffected, and edit mode preserves a missing stored model as a legacy option; the catalog itself does not rewrite old saved values.
-- **Partial corrupt-entry handling.** `loadData()` skips entries whose JSON cannot be parsed and adds their UUIDs to `corruptedUUIDs`. That list is never cleared or shown to the user, and there is no repair flow.
-- **Consistency helpers are not used yet.** `memory.js` has helpers that compare keys in the `Map` and in storage (refreshed every 5 seconds), but nothing consumes them because the Test module does not exist.
+- **Partial corrupt-entry handling.** `loadData()` skips entries whose JSON cannot be parsed, or whose non-empty `price`/`quantity` string cannot be converted to a finite number, and records their UUIDs in `corruptedUUIDs`. That list is never cleared or shown to the user, and there is no repair flow.
+- **Consistency helpers are not used yet.** `memory.js` has helpers that compare keys in the `Map` and in storage (refreshed every 5 seconds), but nothing consumes them.
 - **Limited error handling.** The storage wrapper methods are declared `async`, but the underlying `localStorage` calls are synchronous and can still throw (for example when storage is full or blocked). There is no user-facing feedback for storage failures.
 - **No search or filtering.**
 
@@ -119,7 +124,7 @@ Model names were checked against official manufacturer pages (October 2026):
 
 - [ ] **Database migration:** replace `localStorage` persistence with a real database and adapt the Memory layer. The in-memory `Map` should be reconsidered as part of that redesign.
 - [ ] **Automated tests:** build the Test module and cover the main user flows, validation, persistence, and data consistency.
-- [ ] **Input validation:** define and enforce rules for required values, numeric ranges, and invalid entries.
+- [ ] **Broader input validation:** add inventory-specific rules beyond required fields, non-negative numeric ranges, and whole-number quantities.
 - [ ] **Search and filtering** of inventory entries.
 - [ ] **Persist the theme preference** across reloads.
 - [ ] **Error handling** for storage or database failures and malformed entries, with useful feedback.
@@ -127,17 +132,17 @@ Model names were checked against official manufacturer pages (October 2026):
 
 ## Architecture
 
-`src/main.js` is the entry point and the only file that connects the modules. It groups the operations (save, deleteEntry, edit, cancel, and model list by brand) in `logicFunctions` and passes them to the UI as callbacks. The UI and Memory modules never import each other.
+`src/main.js` is the entry point and the only file that connects the modules. It groups the operations (save, deleteEntry, edit, cancel, and model-select creation) in `logicFunctions` and passes them to the UI as callbacks. The UI and Memory modules never import each other.
 
 | Component | Path | Responsibility |
 | --- | --- | --- |
 | Entry point and coordinator | `src/main.js` | Initializes Memory and UI, creates UUIDs, and exposes `logicFunctions` |
-| Memory | `src/modules/memory/memory.js` | Seed data, in-memory `Map`, inventory persistence operations, stored field-order metadata, and `getModelsByBrand` |
-| Storage adapter | `src/modules/memory/storage.js` | Temporary `localStorage` wrapper for inventory entries (`storage`) and seed lists (`DB`) |
+| Memory | `src/modules/memory/memory.js` | Seed data, in-memory `Map`, inventory persistence operations, entry schema metadata, and `getModelsByBrand` |
+| Storage adapter | `src/modules/memory/storage.js` | Temporary `localStorage` wrapper for inventory entries and entry schema (`storage`), plus seed catalogs and the legacy field-order key (`DB`) |
 | UI facade | `src/modules/ui/ui.js` | Public entry points of the UI module |
-| DOM events | `src/modules/ui/dom-events.js` | Form submission, table clicks, brand changes, theme toggle |
+| DOM events | `src/modules/ui/dom-events.js` | Form submission and reset, table clicks, brand changes, theme toggle |
 | DOM rendering | `src/modules/ui/dom-renderer.js` | Initializes selectors; renders, replaces, edits, and removes rows; keeps the inventory summary and empty state in sync |
-| Input component | `src/modules/ui/components/input-field.js` | Creates editable inputs and textareas from inferred field metadata |
+| Input component | `src/modules/ui/components/input-field.js` | Creates editable inputs from field metadata |
 | Select component | `src/modules/ui/components/select.js` | Creates dropdowns and selects an option by value, preserving legacy values |
 | Row component | `src/modules/ui/components/record.js` | `createRecordRow()` builds populated `<tr>` rows in text or edit mode, with action buttons from HTML templates |
 | Test (placeholder) | `src/modules/test/test.js` | Empty; tests are not implemented |
@@ -180,8 +185,10 @@ Core, Logic, and Log modules are not part of the architecture and are not planne
 
 ### Inventory entries
 
-- Each inventory entry is saved as JSON under `mob-inv:<uuid>`. Current entries contain `brand`, `model`, `price`, and `quantity`; the UI discovers any additional stored fields at startup.
-- The field descriptor is stored separately under `DB:mob-inv:entrySchema`; it records the UUID identity and each field's name, display flag, and position in the ordered `fields` array. It is schema metadata, not an inventory entry and has no UUID of its own.
+- Each inventory entry is saved as JSON under `mob-inv:<uuid>`. Current entries contain `brand`, `model`, `price`, and `quantity`; `brand` and `model` are strings, and the current form saves `price` and `quantity` as numbers. The UI discovers any additional stored fields at startup.
+- On load, non-empty legacy `price` and `quantity` strings are converted to numbers in memory. Migration does not enforce the add/edit minimum or integer rules, does not rewrite storage, and does not turn empty or whitespace-only strings into `0`; those values stay as they are until the entry is saved again.
+- JSON that cannot be parsed, or a non-empty numeric string that does not become a finite number, is treated as corrupted: the entry is skipped and its UUID is added to `corruptedUUIDs`.
+- The field descriptor is stored under `DB:mob-inv:entrySchema`; it records the UUID identity and each field's name, display flag, and position in the ordered `fields` array. The key name is unchanged, but the schema is read and written through `storage.get` and `storage.set`. `DB` remains responsible for the catalog keys and the legacy `entryFieldOrder` key. The descriptor is schema metadata, not an inventory entry, and has no UUID of its own.
 
 ```json
 {
@@ -196,7 +203,8 @@ Core, Logic, and Log modules are not part of the architecture and are not planne
 ```
 
 Reorder items in `fields` to move columns, or set a field's `render` to `false` to keep its data without showing it. Newly discovered fields are appended with `render: true`.
-- At startup, `initMemory()` loads every parseable entry into the in-memory `Map`.
+- At startup, `initMemory()` loads every parseable entry into the in-memory `Map` after numeric migration. `main.js` reads the schema, the UI reconciles it with discovered fields, and `main.js` writes the result back through `storage.set`.
+- `getEntrySchema()` prefers the stored schema and can fall back to the legacy `entryFieldOrder` key. `setEntrySchema()` writes through `storage.set` and then removes the legacy key through `DB.removeDB`.
 - `upsert()` writes to storage first, then updates the `Map`. `removeOne()` removes an entry from storage, then from the `Map`. `clear()` removes every entry.
 - `getAll()` returns `[uuid, entryValues]` pairs with shallow copies of the raw values. `getOne()` reads synchronously from the `Map`; this should be revisited in a database migration.
 - Persisted keys keep the same `mob-inv:<uuid>` format, so existing browser data continues to load. Stored brand/model values are not migrated when the seed catalog is renamed.

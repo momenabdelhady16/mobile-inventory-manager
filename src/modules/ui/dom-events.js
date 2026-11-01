@@ -30,11 +30,16 @@ export function initEvents({
         );
     });
 
+    addForm.addEventListener("reset", async () => {
+        const modelSelect = addForm.querySelector("#add-model");
+        await createModelSelect("", modelSelect, "add");
+    });
+
     addForm.addEventListener("submit", async (event) => {
         event.preventDefault();
         const entryData = readFormValues(event.currentTarget);
-        if (!entryData) return;
         await save(entryData);
+        addForm.reset();
     });
 
     editForm.addEventListener("submit", async (event) => {
@@ -43,7 +48,6 @@ export function initEvents({
         if (!record) return;
         const uuid = record.dataset.uuid;
         const entryData = readFormValues(event.currentTarget);
-        if (!entryData) return;
         await save(entryData, uuid, record);
         editingRecord = undefined;
     });
@@ -119,45 +123,14 @@ function updateEditActionLabels(record) {
 
 function readFormValues(form) {
     const values = Object.fromEntries(new FormData(form));
-    let hasInvalidJson = false;
-
     for (const control of form.elements) {
-        if (!control.name) continue;
-        control.setCustomValidity("");
-
-        if (control.type === "checkbox") {
-            values[control.name] =
-                control.dataset.valueType === "string"
-                    ? control.checked
-                        ? control.value
-                        : "false"
-                    : control.checked;
-            continue;
-        }
-
         if (
+            control.name &&
             control.dataset.valueType === "number" &&
             values[control.name] !== ""
         ) {
             values[control.name] = Number(values[control.name]);
-        } else if (
-            control.dataset.valueType === "object" ||
-            control.dataset.valueType === "array"
-        ) {
-            try {
-                values[control.name] = JSON.parse(values[control.name]);
-            } catch {
-                control.setCustomValidity(
-                    `Enter valid JSON for ${control.name}.`,
-                );
-                hasInvalidJson = true;
-            }
         }
-    }
-
-    if (hasInvalidJson) {
-        form.reportValidity();
-        return null;
     }
     return values;
 }

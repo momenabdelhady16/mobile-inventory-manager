@@ -7,6 +7,7 @@ const CATALOG_KEY_PREFIX = "DB:mob-inv:";
 const ENTRY_SCHEMA_KEY = `${CATALOG_KEY_PREFIX}entrySchema`;
 const LEGACY_ENTRY_FIELD_ORDER_KEY = `${CATALOG_KEY_PREFIX}entryFieldOrder`;
 const ENTRY_KEY_PREFIX_LENGTH = ENTRY_KEY_PREFIX.length;
+const NUMERIC_FIELDS = ["price", "quantity"];
 const storageUUIDs = [];
 const corruptedUUIDs = [];
 
@@ -126,6 +127,15 @@ export async function loadData() {
         let entryData = await storage.get(storageKey);
         try {
             entryData = JSON.parse(entryData);
+            for (const fieldName of NUMERIC_FIELDS) {
+                const value = entryData[fieldName];
+                if (typeof value !== "string" || value.trim() === "") continue;
+                const numericValue = Number(value);
+                if (!Number.isFinite(numericValue)) {
+                    throw new TypeError(`Invalid numeric value for ${fieldName}`);
+                }
+                entryData[fieldName] = numericValue;
+            }
             randomMemory.set(uuid, entryData);
         } catch (error) {
             corruptedUUIDs.push(uuid);
@@ -163,7 +173,7 @@ export async function getAll() {
 }
 
 export async function getEntrySchema() {
-    const storedSchema = await DB.getDB(ENTRY_SCHEMA_KEY);
+    const storedSchema = await storage.get(ENTRY_SCHEMA_KEY);
     if (storedSchema) return parseEntrySchema(storedSchema);
 
     const legacyFieldOrder = await DB.getDB(LEGACY_ENTRY_FIELD_ORDER_KEY);
