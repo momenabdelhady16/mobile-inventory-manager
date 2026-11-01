@@ -1,58 +1,174 @@
-import { createInputField } from "./inputField.js";
-import * as select from "./select.js";
+import { createFieldInput } from "./input-field.js";
+import { createSelectField, selectOption } from "./select.js";
 
-const editButton = document.querySelector("#edit-template");
-const doneButton = document.querySelector("#done-template");
-const cancelButton = document.querySelector("#cancel-template");
-const deleteButton = document.querySelector("#delete-template");
-const td = document.createElement("td");
-td.classList.add("record-td");
+const editTemplate = document.querySelector("#edit-template");
+const doneTemplate = document.querySelector("#done-template");
+const cancelTemplate = document.querySelector("#cancel-template");
+const deleteTemplate = document.querySelector("#delete-template");
+const actionTemplates = {
+    edit: editTemplate,
+    done: doneTemplate,
+    cancel: cancelTemplate,
+    delete: deleteTemplate,
+};
+const cellTemplate = document.createElement("td");
+cellTemplate.classList.add("records-table__cell");
 
-export function createRecord(data, format, selects) {
-    const [UUID, values] = data;
-    const record = document.createElement("tr");
-    record.classList.add("tbody__row");
-    record.dataset.id = UUID;
-    if (format === "text") fillWithText(record, values);
-    else if (format === "input") fillWithInputs(record, values, selects);
+export function createRecordRow(
+    entryData,
+    fields,
+    mode,
+    editConfiguration = {},
+) {
+    const [uuid, entryValues] = entryData;
+    const record = createRecordElement(uuid);
+
+    appendRecordDataCells(record, fields, entryValues, mode, editConfiguration);
+    appendRecordActionButtons(
+        record,
+        getAccessibleNamesByAction(entryValues, mode),
+    );
+
     return record;
 }
-function fillWithText(record, data) {
-    const dataValues = Object.values(data);
-    const numOfDataKeys = dataValues.length;
-    for (let i = 0; i < numOfDataKeys; i++) {
-        const cell = td.cloneNode(true);
-        cell.appendChild(document.createTextNode(`${dataValues[i]}`));
+
+function createRecordElement(uuid) {
+    const record = document.createElement("tr");
+    record.classList.add("records-table__row");
+    record.dataset.uuid = uuid;
+    return record;
+}
+
+function appendRecordDataCells(
+    record,
+    fields,
+    entryValues,
+    mode,
+    editConfiguration,
+) {
+    for (const field of fields) {
+        const value = entryValues[field.name];
+        const cell =
+            mode === "edit"
+                ? createEditableCell(field, value, editConfiguration)
+                : createDisplayCell(field, value);
         record.appendChild(cell);
     }
-    addButtons(record, editButton, deleteButton);
 }
-function fillWithInputs(record, data, [brandSelect, modelSelect]) {
-    for (const [key, value] of Object.entries(data)) {
-        const cell = td.cloneNode(true);
 
-        if (key === "brand") {
-            const brandSel = select.setSelect(brandSelect, value);
-            brandSel.setAttribute("name", key);
-            cell.appendChild(brandSel);
-        } else if (key === "model") {
-            const modelSel = select.setSelect(modelSelect, value);
-            modelSel.setAttribute("name", key);
-            cell.appendChild(modelSel);
+function createDisplayCell(field, value) {
+    const cell = createDataCell(field);
+    cell.appendChild(document.createTextNode(formatValue(value)));
+    return cell;
+}
+
+function createEditableCell(field, value, editConfiguration) {
+    const cell = createDataCell(field);
+    cell.classList.add("records-table__cell--edit");
+    const editor = createEditor(field, value, editConfiguration);
+    if (editor) cell.appendChild(editor);
+    return cell;
+}
+
+function createDataCell(field) {
+    const cell = cellTemplate.cloneNode(true);
+    cell.dataset.label = field.label;
+    return cell;
+}
+
+function createEditor(
+    field,
+    value,
+    { sourceControls = new Map(), optionGroups = {} } = {},
+) {
+    const sourceControl = sourceControls.get(field.name);
+    if (sourceControl?.tagName === "SELECT") {
+        const optionGroup = sourceControl.dataset.optionsGroup;
+        const options =
+            optionGroups?.[optionGroup] ??
+            [...sourceControl.options]
+                .map((option) => option.value)
+                .filter(Boolean);
+        const select = createSelectField("edit", field.name, options);
+        select.name = field.name;
+        select.required = sourceControl.required;
+        select.setAttribute("form", "edit-form");
+        select.setAttribute("aria-label", field.label);
+        copySelectMetadata(sourceControl, select);
+        select.dataset.valueType = field.valueType;
+        if (value !== undefined && value !== null && value !== "") {
+            selectOption(select, value);
         } else {
-            const inputField = createInputField("edit", key, value);
-            inputField.setAttribute("name", key);
-            cell.appendChild(inputField);
+            select.value = "";
         }
-
-        record.appendChild(cell);
+        return select;
     }
-    addButtons(record, doneButton, cancelButton);
+
+    return createFieldInput({
+        id: `edit-${field.name}`,
+        name: field.name,
+        type: field.editorType,
+        value,
+        valueType: field.valueType,
+        formId: "edit-form",
+        label: field.label,
+        required: sourceControl?.required ?? false,
+    });
 }
-function addButtons(record, firstButton, secondButton) {
-    const cellButtons = td.cloneNode(true);
-    cellButtons.className = "row-buttons";
-    cellButtons.appendChild(firstButton.content.cloneNode(true));
-    cellButtons.appendChild(secondButton.content.cloneNode(true));
-    record.appendChild(cellButtons);
+
+function copySelectMetadata(sourceControl, select) {
+    for (const key of ["optionsGroup", "dependsOn", "valueType"]) {
+        if (sourceControl.dataset[key]) {
+            select.dataset[key] = sourceControl.dataset[key];
+        }
+    }
+}
+
+function appendRecordActionButtons(record, accessibleNamesByAction) {
+    const actionsCell = cellTemplate.cloneNode(true);
+    actionsCell.classList.add("records-table__actions");
+    for (const [actionName, accessibleName] of Object.entries(
+        accessibleNamesByAction,
+    )) {
+        const template = actionTemplates[actionName];
+        const actionButton = template?.content.querySelector(
+            `[data-action="${actionName}"]`,
+        );
+        if (!actionButton) {
+            throw new Error(`Missing button template for action: ${actionName}`);
+        }
+        const button = actionButton.cloneNode(true);
+        button.setAttribute("aria-label", accessibleName);
+        actionsCell.appendChild(button);
+    }
+    record.appendChild(actionsCell);
+}
+
+function getAccessibleNamesByAction(entryValues, mode) {
+    const deviceName = getDeviceName(entryValues);
+    if (mode === "edit") {
+        return {
+            done: `Save changes to ${deviceName}`,
+            cancel: `Cancel editing ${deviceName}`,
+        };
+    }
+
+    return {
+        edit: `Edit ${deviceName}`,
+        delete: `Delete ${deviceName}`,
+    };
+}
+
+function getDeviceName(entryValues) {
+    return (
+        [entryValues.brand, entryValues.model].filter(Boolean).join(" ") ||
+        "this mobile"
+    );
+}
+
+function formatValue(value) {
+    if (value === undefined || value === null) return "";
+    if (typeof value === "boolean") return value ? "Yes" : "No";
+    if (typeof value === "object") return JSON.stringify(value);
+    return `${value}`;
 }

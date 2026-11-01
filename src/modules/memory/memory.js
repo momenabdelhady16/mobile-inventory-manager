@@ -2,13 +2,18 @@ import { storage } from "./storage.js";
 import { DB } from "./storage.js";
 
 const randomMemory = new Map();
-const PREFIX = "mob-inv:";
-const PREFIXDB = "DB:mob-inv:";
-const PREFIX_LENGTH = PREFIX.length;
-const storageKeys = [];
-const corrupted = [];
+const ENTRY_KEY_PREFIX = "mob-inv:";
+const CATALOG_KEY_PREFIX = "DB:mob-inv:";
+const ENTRY_SCHEMA_KEY = `${CATALOG_KEY_PREFIX}entrySchema`;
+const LEGACY_ENTRY_FIELD_ORDER_KEY = `${CATALOG_KEY_PREFIX}entryFieldOrder`;
+const ENTRY_KEY_PREFIX_LENGTH = ENTRY_KEY_PREFIX.length;
+const storageUUIDs = [];
+const corruptedUUIDs = [];
 
-const brandDB = [
+const BRAND_CATALOG_KEY = "brandDB";
+const MODEL_CATALOG_KEY = "modelDB";
+
+const BRAND_SEED = [
     "Apple",
     "Samsung",
     "Google",
@@ -17,23 +22,24 @@ const brandDB = [
     "OnePlus",
     "Oppo",
 ];
-const modelDB = [
+
+const MODEL_SEED = [
     {
         Apple: [
-            "Iphone 17",
-            "Iphone 17 Pro",
-            "Iphone 17 Pro Max",
-            "Iphone 18 Pro",
-            "Iphone 18 Pro Max",
+            "iPhone 17",
+            "iPhone 17 Pro",
+            "iPhone 17 Pro Max",
+            "iPhone 18 Pro",
+            "iPhone 18 Pro Max",
         ],
     },
     {
         Samsung: [
-            "S22 Ultra",
-            "S23 Ultra",
-            "S24 Ultra",
-            "S25 Ultra",
-            "S26 Ultra",
+            "Galaxy S22 Ultra",
+            "Galaxy S23 Ultra",
+            "Galaxy S24 Ultra",
+            "Galaxy S25 Ultra",
+            "Galaxy S26 Ultra",
         ],
     },
     {
@@ -43,16 +49,31 @@ const modelDB = [
             "Pixel 9 Pro XL",
             "Pixel 10 Pro",
             "Pixel 10 Pro XL",
+            "Pixel 11 Pro",
+            "Pixel 11 Pro XL",
         ],
     },
-    { Xiaomi: ["13 Ultra", "14", "14 Ultra", "15", "15 Ultra"] },
+    {
+        Xiaomi: [
+            "13",
+            "13 Ultra",
+            "14",
+            "14 Ultra",
+            "15",
+            "15 Ultra",
+            "17",
+            "17 Ultra",
+        ],
+    },
     {
         Huawei: [
             "P60 Pro",
             "Mate 60 Pro",
             "Pura 70 Ultra",
             "Mate 70 Pro",
+            "Pura 80 Pro",
             "Pura 80 Ultra",
+            "Mate 80 Pro",
         ],
     },
     { OnePlus: ["10 Pro", "11", "12", "13", "15"] },
@@ -63,79 +84,175 @@ const modelDB = [
             "Find X8",
             "Find X8 Pro",
             "Find X8 Ultra",
+            "Find X9",
+            "Find X9 Pro",
+            "Find X9 Ultra",
         ],
     },
 ];
 
 export async function initMemory() {
-    await getToMap();
-    await DB.removeDB(`${PREFIXDB}brandDB`);
-    await DB.removeDB(`${PREFIXDB}modelDB`);
-    await setDataBase("brandDB", brandDB);
-    await setDataBase("modelDB", modelDB);
-    return [await getDataBase("brandDB"), await getDataBase("modelDB")];
+    await loadData();
+    await DB.removeDB(`${CATALOG_KEY_PREFIX}${BRAND_CATALOG_KEY}`);
+    await DB.removeDB(`${CATALOG_KEY_PREFIX}${MODEL_CATALOG_KEY}`);
+    await setCatalog(BRAND_CATALOG_KEY, BRAND_SEED);
+    await setCatalog(MODEL_CATALOG_KEY, MODEL_SEED);
+    return [
+        await getCatalog(BRAND_CATALOG_KEY),
+        await getCatalog(MODEL_CATALOG_KEY),
+    ];
 }
 
-export async function getDataBase(DBName) {
-    const dataBase = JSON.parse(await DB.getDB(`${PREFIXDB}${DBName}`));
-    return dataBase;
+export async function getCatalog(catalogKey) {
+    const catalog = JSON.parse(
+        await DB.getDB(`${CATALOG_KEY_PREFIX}${catalogKey}`),
+    );
+    return catalog;
 }
 
-export async function setDataBase(DBName, DBValue) {
-    await DB.setDB(`${PREFIXDB}${DBName}`, JSON.stringify(DBValue));
+export async function setCatalog(catalogKey, catalogValue) {
+    await DB.setDB(
+        `${CATALOG_KEY_PREFIX}${catalogKey}`,
+        JSON.stringify(catalogValue),
+    );
 }
-export async function getToMap() {
-    const keys = (await storage.keys()).filter((key) => key.startsWith(PREFIX));
-    for (let key of keys) {
-        let data = await storage.get(key);
-        key = key.slice(PREFIX_LENGTH);
+
+export async function loadData() {
+    const keys = (await storage.keys()).filter((key) =>
+        key.startsWith(ENTRY_KEY_PREFIX),
+    );
+    for (const storageKey of keys) {
+        const uuid = storageKey.slice(ENTRY_KEY_PREFIX_LENGTH);
+        let entryData = await storage.get(storageKey);
         try {
-            data = JSON.parse(data);
-            randomMemory.set(key, data);
+            entryData = JSON.parse(entryData);
+            randomMemory.set(uuid, entryData);
         } catch (error) {
-            corrupted.push(key);
+            corruptedUUIDs.push(uuid);
         }
     }
 }
-async function updateStorage(ID, Data) {
-    await storage.set(`${PREFIX}${ID}`, JSON.stringify(Data));
+
+export async function getModelsByBrand(brandName) {
+    const modelsByBrand = await getCatalog(MODEL_CATALOG_KEY);
+    return (
+        modelsByBrand.find((catalogEntry) =>
+            Object.hasOwn(catalogEntry, brandName),
+        )?.[brandName] ?? []
+    );
 }
 
-export async function upsert(ID, Data) {
-    const record = { ...Data };
-    await updateStorage(ID, record);
-    randomMemory.set(ID, record);
+async function updateStorage(uuid, entryData) {
+    await storage.set(
+        `${ENTRY_KEY_PREFIX}${uuid}`,
+        JSON.stringify(entryData),
+    );
 }
 
-export async function readAll() {
-    return [...randomMemory.entries()].map(([id, phone]) => [id, { ...phone }]);
+export async function upsert(uuid, entryData) {
+    const storedEntry = { ...entryData };
+    await updateStorage(uuid, storedEntry);
+    randomMemory.set(uuid, storedEntry);
 }
-export function readOne(key) {
-    return [key, { ...randomMemory.get(key) }];
+
+export async function getAll() {
+    return [...randomMemory.entries()].map(([uuid, entryValues]) => [
+        uuid,
+        { ...entryValues },
+    ]);
 }
-export async function removeAll() {
-    const keys = [...randomMemory.keys()];
-    for (let key of keys) {
-        await storage.remove(`${PREFIX}${key}`);
+
+export async function getEntrySchema() {
+    const storedSchema = await DB.getDB(ENTRY_SCHEMA_KEY);
+    if (storedSchema) return parseEntrySchema(storedSchema);
+
+    const legacyFieldOrder = await DB.getDB(LEGACY_ENTRY_FIELD_ORDER_KEY);
+    if (!legacyFieldOrder) return createEmptyEntrySchema();
+
+    try {
+        const fieldOrder = JSON.parse(legacyFieldOrder);
+        if (!Array.isArray(fieldOrder)) return createEmptyEntrySchema();
+        return {
+            identity: { name: "uuid", render: false },
+            fields: fieldOrder
+                .filter((fieldName) => typeof fieldName === "string")
+                .map((name) => ({ name, render: true })),
+        };
+    } catch {
+        return createEmptyEntrySchema();
+    }
+}
+
+export async function setEntrySchema(entrySchema) {
+    await storage.set(ENTRY_SCHEMA_KEY, JSON.stringify(entrySchema));
+    await DB.removeDB(LEGACY_ENTRY_FIELD_ORDER_KEY);
+}
+
+function parseEntrySchema(serializedSchema) {
+    try {
+        const entrySchema = JSON.parse(serializedSchema);
+        if (!Array.isArray(entrySchema?.fields)) {
+            return createEmptyEntrySchema();
+        }
+
+        return {
+            identity: { name: "uuid", render: false },
+            fields: entrySchema.fields
+                .filter(
+                    (field) =>
+                        typeof field?.name === "string" &&
+                        field.name.length > 0,
+                )
+                .map((field) => ({
+                    name: field.name,
+                    render: field.render !== false,
+                })),
+        };
+    } catch {
+        return createEmptyEntrySchema();
+    }
+}
+
+function createEmptyEntrySchema() {
+    return {
+        identity: { name: "uuid", render: false },
+        fields: [],
+    };
+}
+
+export function getOne(uuid) {
+    const entryValues = randomMemory.get(uuid);
+    return [uuid, { ...entryValues }];
+}
+
+export async function clear() {
+    const uuids = [...randomMemory.keys()];
+    for (const uuid of uuids) {
+        await storage.remove(`${ENTRY_KEY_PREFIX}${uuid}`);
     }
     randomMemory.clear();
 }
-export async function removeOne(key) {
-    await storage.remove(`${PREFIX}${key}`);
-    randomMemory.delete(key);
+
+export async function removeOne(uuid) {
+    await storage.remove(`${ENTRY_KEY_PREFIX}${uuid}`);
+    randomMemory.delete(uuid);
 }
-export function getCorrupted() {
-    return [...corrupted];
+
+export function getCorruptedUUIDs() {
+    return [...corruptedUUIDs];
 }
-export async function keysFromMapAndStorage() {
-    return [[...randomMemory.keys()], [...storageKeys]];
+
+export async function uuidsFromMemoryAndStorage() {
+    return [[...randomMemory.keys()], [...storageUUIDs]];
 }
+
 async function getKeysFromStorage() {
-    storageKeys.length = 0;
-    storageKeys.push(
+    storageUUIDs.length = 0;
+    storageUUIDs.push(
         ...(await storage.keys())
-            .filter((element) => element.startsWith(PREFIX))
-            .map((element) => element.slice(PREFIX_LENGTH)),
+            .filter((key) => key.startsWith(ENTRY_KEY_PREFIX))
+            .map((key) => key.slice(ENTRY_KEY_PREFIX_LENGTH)),
     );
 }
+
 setInterval(getKeysFromStorage, 5000);

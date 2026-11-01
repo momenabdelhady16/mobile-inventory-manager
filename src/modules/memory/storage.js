@@ -14,15 +14,15 @@ export const storage = {
     },
 };
 export const DB = {
-    async getDB(DBName) {
-        return local.getItem(DBName);
+    async getDB(key) {
+        return local.getItem(key);
     },
-    async setDB(DBName, value) {
-        if (!local.getItem(DBName)) {
-            local.setItem(DBName, value);
+    async setDB(key, value) {
+        if (!local.getItem(key)) {
+            local.setItem(key, value);
         }
     },
-    async removeDB(DBName) {
-        local.removeItem(DBName);
+    async removeDB(key) {
+        local.removeItem(key);
     },
 };

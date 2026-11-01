@@ -1,28 +1,35 @@
-import * as domEV from "./domEvents.js";
-import * as render from "./domRendrer.js";
+import * as domEV from "./dom-events.js";
+import * as render from "./dom-renderer.js";
 
-export function initUI(logic, allData, DBS) {
-    render.showAll(allData);
-    render.initSelects(DBS);
-    domEV.initEvents(logic);
+export function initUI(
+    logicFunctions,
+    allEntries,
+    brands,
+    storedEntrySchema,
+) {
+    const entrySchema = render.initTable(allEntries, storedEntrySchema);
+    renderAll(allEntries);
+    render.initSelects(brands);
+    domEV.initEvents(logicFunctions);
+    return entrySchema;
 }
 
-export function renderAll(allData) {
-    render.showAll(allData);
+export function renderAll(allEntries) {
+    render.showAll(allEntries);
 }
 
-export function renderOne(data) {
-    render.showOne(data);
+export function renderRecord(entryData, record) {
+    render.showRecord(entryData, record);
 }
 
-export function removeOne(UUID) {
-    render.removeRow(UUID);
+export function removeRecord(record) {
+    render.removeRecord(record);
 }
 
-export function convertToEditMode(data, DBS) {
-    render.edit(data, DBS);
+export function convertToEditMode(entryData, catalogs, record) {
+    return render.edit(entryData, catalogs, record);
 }
 
-export function createCustomModelSel(value, modelDB, target, role) {
-    return render.createCustomSelect(value, modelDB, target, role);
+export function createModelSelect(models, currentSelect, context) {
+    return render.createModelSelect(models, currentSelect, context);
 }

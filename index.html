@@ -21,18 +21,22 @@
         <link rel="stylesheet" href="./styles/main.css" />
     </head>
     <body>
-        <header>
-            <div class="logo-title">
-                <img src="./mobile-inventory-favicon.svg" alt="Logo" />
-                <h1 class="page-title">Mobile Inventory</h1>
+        <header class="site-header">
+            <div class="site-header__brand">
+                <img
+                    class="site-header__logo"
+                    src="./mobile-inventory-favicon.svg"
+                    alt="Mobile Inventory logo"
+                />
+                <h1 class="site-header__title">Mobile Inventory</h1>
             </div>
-            <button id="darkMode" class="button button--dark-mode">
+            <button id="theme-toggle" class="button theme-toggle">
                 <svg
                     xmlns="http://www.w3.org/2000/svg"
                     width="1em"
                     height="1em"
                     viewBox="0 0 24 24"
-                    class="dark-mode"
+                    class="theme-toggle__icon"
                 >
                     <path d="M0 0h24v24H0z" fill="none" />
                     <path
@@ -42,32 +46,42 @@
                 </svg>
             </button>
         </header>
-        <main>
-            <div id="inputSection" class="input-section">
-                <form id="input-form">
-                    <div class="form-field">
-                        <label for="input-brand">Brand</label>
+        <main class="site-main">
+            <div id="input-section" class="form-section">
+                <form id="add-form" class="inventory-form">
+                    <div class="inventory-form__field">
+                        <label class="inventory-form__label" for="add-brand"
+                            >Brand</label
+                        >
                         <select
                             name="brand"
-                            id="brand-select-cell"
+                            id="brand-select-mount"
                             class="input-field"
+                            data-options-group="brands"
                         ></select>
                     </div>
 
-                    <div class="form-field">
-                        <label for="input-model">Model</label>
+                    <div class="inventory-form__field">
+                        <label class="inventory-form__label" for="add-model"
+                            >Model</label
+                        >
                         <select
                             name="model"
-                            id="input-model"
+                            id="add-model"
                             class="input-field"
+                            data-options-group="models"
+                            data-depends-on="brand"
+                            required
                         ></select>
                     </div>
 
-                    <div class="form-field">
-                        <label for="input-price">Price</label>
+                    <div class="inventory-form__field">
+                        <label class="inventory-form__label" for="add-price"
+                            >Price</label
+                        >
                         <input
                             class="input-field"
-                            id="input-price"
+                            id="add-price"
                             type="number"
                             placeholder="$1100"
                             name="price"
@@ -75,19 +89,27 @@
                         />
                     </div>
 
-                    <div class="form-field">
-                        <label for="input-quantity">Quantity</label>
+                    <div class="inventory-form__field">
+                        <label class="inventory-form__label" for="add-quantity"
+                            >Quantity</label
+                        >
                         <input
                             class="input-field"
-                            id="input-quantity"
+                            id="add-quantity"
                             type="number"
                             placeholder="5"
                             name="quantity"
                             required
                         />
                     </div>
-                    <div class="form-field form-actions">
-                        <button id="reset" class="reset" type="reset">
+                    <div
+                        class="inventory-form__field inventory-form__field--actions"
+                    >
+                        <button
+                            id="reset-button"
+                            class="button button--secondary inventory-form__reset"
+                            type="reset"
+                        >
                             <svg
                                 xmlns="http://www.w3.org/2000/svg"
                                 width="1em"
@@ -107,37 +129,49 @@
                                 </g>
                             </svg>
                         </button>
-                        <button id="submit" class="submit" type="submit">
+                        <button
+                            id="submit-button"
+                            class="button button--primary inventory-form__submit"
+                            type="submit"
+                        >
                             Add
                         </button>
                     </div>
                 </form>
             </div>
-            <div id="outputSection" class="output-section">
+            <div id="output-section" class="records-section">
+                <p id="inventory-summary" class="inventory-summary">
+                    0 inventory entries.
+                </p>
+                <p id="inventory-empty" class="inventory-empty">
+                    No mobiles to show!
+                </p>
                 <form id="edit-form"></form>
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Brand</th>
-                            <th>Model</th>
-                            <th>Price</th>
-                            <th>Quantity</th>
-                            <th id="actions">Action</th>
+                <table class="records-table" hidden>
+                    <thead class="records-table__head">
+                        <tr class="records-table__header-row">
+                            <th
+                                id="actions"
+                                class="records-table__header records-table__header--actions"
+                            >
+                                Action
+                            </th>
                         </tr>
                     </thead>
-                    <tbody></tbody>
+                    <tbody class="records-table__body"></tbody>
                 </table>
             </div>
         </main>
-        <footer>
+        <footer class="site-footer">
             <p>&copy; 2026 Momen T. Abdelhady. All rights reserved.</p>
         </footer>
         <!-- some templates -->
         <template id="edit-template">
             <button
-                class="edit-button table-button"
+                class="button button--secondary records-table__action records-table__action--edit"
+                data-action="edit"
                 type="button"
-                aria-label="Edit"
+                aria-label="Edit mobile"
             >
                 <svg
                     xmlns="http://www.w3.org/2000/svg"
@@ -157,9 +191,10 @@
         </template>
         <template id="done-template">
             <button
-                class="done-button table-button"
+                class="button button--secondary records-table__action records-table__action--done"
+                data-action="done"
                 type="submit"
-                aria-label="Done"
+                aria-label="Save changes"
                 form="edit-form"
             >
                 <svg
@@ -178,9 +213,10 @@
         </template>
         <template id="delete-template">
             <button
-                class="delete-button table-button"
+                class="button button--danger records-table__action records-table__action--delete"
+                data-action="delete"
                 type="button"
-                aria-label="Delete"
+                aria-label="Delete mobile"
             >
                 <svg
                     xmlns="http://www.w3.org/2000/svg"
@@ -204,9 +240,10 @@
 
         <template id="cancel-template">
             <button
-                class="cancel-button table-button"
+                class="button button--danger records-table__action records-table__action--cancel"
+                data-action="cancel"
                 type="button"
-                aria-label="Cancel"
+                aria-label="Cancel editing"
             >
                 <svg
                     xmlns="http://www.w3.org/2000/svg"

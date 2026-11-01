@@ -3,11 +3,11 @@ import * as test from "./modules/test/test.js";
 import * as ui from "./modules/ui/ui.js";
 
 const logicFunctions = {
-    Add: Add,
-    Del: Del,
-    Edit: Edit,
-    Cancel: CancelEdit,
-    customModel: createCustomModelSelect,
+    save,
+    deleteEntry,
+    edit,
+    cancel: cancelEdit,
+    createModelSelect,
 };
 
 function createUUID() {
@@ -15,47 +15,48 @@ function createUUID() {
 }
 
 async function init() {
-    const DBS = await memory.initMemory();
-    const allData = await memory.readAll();
-    ui.initUI(logicFunctions, allData, DBS);
+    const [brands] = await memory.initMemory();
+    const allEntries = await memory.getAll();
+    const storedEntrySchema = await memory.getEntrySchema();
+    const entrySchema = ui.initUI(
+        logicFunctions,
+        allEntries,
+        brands,
+        storedEntrySchema,
+    );
+    await memory.setEntrySchema(entrySchema);
 }
 
-async function Add(data, UUID) {
-    if (!UUID) {
-        UUID = createUUID();
+async function save(entryData, uuid, record) {
+    const existingEntryValues = uuid ? memory.getOne(uuid)[1] : {};
+    if (!uuid) {
+        uuid = createUUID();
     }
-    await memory.upsert(UUID, data);
-    ui.renderOne(memory.readOne(UUID));
+    await memory.upsert(uuid, { ...existingEntryValues, ...entryData });
+    ui.renderRecord(memory.getOne(uuid), record);
 }
 
-async function Del(UUID) {
-    await memory.removeOne(UUID);
-    ui.removeOne(UUID);
+async function deleteEntry(uuid, record) {
+    await memory.removeOne(uuid);
+    ui.removeRecord(record);
 }
 
-async function Edit(UUID) {
-    const data = memory.readOne(UUID);
-    const brandDB = await memory.getDataBase("brandDB");
-    const modelsDB = await memory.getDataBase("modelDB");
-    const modelDB =
-        modelsDB.find((element) => {
-            return element.hasOwnProperty(data[1].brand);
-        })?.[data[1].brand] ?? [];
-    ui.convertToEditMode(data, [brandDB, modelDB]);
+async function edit(uuid, record) {
+    const entryData = memory.getOne(uuid);
+    const [, entryValues] = entryData;
+    const brands = await memory.getCatalog("brandDB");
+    const models = await memory.getModelsByBrand(entryValues.brand);
+    return ui.convertToEditMode(entryData, { brands, models }, record);
 }
 
-async function createCustomModelSelect(value, target, role) {
-    const modelsDB = await memory.getDataBase("modelDB");
-    const modelDB =
-        modelsDB.find((element) => {
-            return element.hasOwnProperty(value);
-        })?.[value] ?? [];
-    return ui.createCustomModelSel(value, modelDB, target, role);
+async function createModelSelect(brandName, currentSelect, context) {
+    const models = await memory.getModelsByBrand(brandName);
+    return ui.createModelSelect(models, currentSelect, context);
 }
 
-async function CancelEdit(UUID) {
-    const data = memory.readOne(UUID);
-    ui.renderOne(data);
+async function cancelEdit(uuid, record) {
+    const entryData = memory.getOne(uuid);
+    ui.renderRecord(entryData, record);
 }
 
 await init();
