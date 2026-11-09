@@ -1,415 +1,90 @@
-# Mobile Inventory Manager — مواصفات وحدة الفحص والاتساق (Test & Integrity Module Specs)
+# Runtime Validation and Integrity Rules
 
-> **وثيقة مواصفات معمارية وتفصيلية شاملة** لوحدة الفحص (`src/modules/test/test.js`) وتكاملها مع سائر طبقات التطبيق (`main`, `memory`, `ui`).
-> كُتبت هذه الوثيقة بناءً على مراجعة دقيقة للكود الحالي، ومتطلبات تجربة المستخدم، ومخرجات جلسات النقاش والقرارات المتفق عليها حتى الآن.
+`src/modules/test/test.js` is a pure runtime rules module. It does not import the DOM, Memory, or Storage, and it does not mutate application state. `src/main.js` passes snapshots to it and applies the returned decisions.
 
----
+## Responsibilities
 
-## 1. نطاق ومسؤولية وحدة الفحص (Scope & Role)
+- Validate user submissions before a storage write.
+- Validate parsed entries before they enter Memory on startup or during a reload.
+- Identify duplicate models.
+- Compare the storage, Memory, corrupted-entry, and rendered-row UUID sets and return reconciliation actions.
 
-1. **التعريف البرمجي**: وحدة فحص برمجية تنفيذية لوقت التشغيل (Runtime Data Validation & Storage Integrity Engine) وليست مجرد بيئة اختبارات آلية تقليدية.
-2. **المسؤولية الحصرية**:
-   - **الحكم الصارم على سلامة وصحة البيانات** عند الإدخال والتعديل والتحميل والتزامن.
-   - **كشف حالات التعارض والتكرار والتلف** في البيانات.
-   - **تحديد التوجيه الإجرائي التالي** (`next` أو `actions`) لطبقة التنسيق `main.js`.
-3. **الحدود الفاصلة**:
-   - وحدة الفحص **لا تقرأ ولا تكتب مباشرة** في `localStorage` أو `randomMemory`.
-   - وحدة الفحص **لا تتفاعل مطلقاً مع شجرة الـ DOM** أو واجهة المستخدم.
-   - وحدة الفحص دالة نقية (Pure Module) تعتمد حصراً على ما يُمرر لها من وسائط وتُعيد كائنات نتائج منظمة.
-   - التنسيق والتنفيذ يقع بالكامل على عاتق `src/main.js`.
+This module is not an automated test suite. Automated tests remain planned work.
 
----
+## Data validation
 
-## 2. مبادئ التصميم والمعمارية (Design Principles)
+### Entry rules
 
-```mermaid
-flowchart TD
-    subgraph UI_Layer["طبقة العرض والواجهة (UI Layer)"]
-        UI["ui.js / dom-events / dom-renderer"]
-    end
+- `brand` and `model` must be non-empty text after trimming.
+- The brand must exist in the supplied validation catalog. The selected model must belong to that brand.
+- `price` and `quantity` must convert to finite numbers and be non-negative; a missing value is invalid.
+- `quantity` must be an integer.
+- Empty numeric text converts to `0`.
+- Other fields are preserved and trimmed when they are text; field-specific rules for arbitrary future fields are not inferred.
+- A model is duplicate when its trimmed, case-folded value matches another entry's model. Brand is not part of the duplicate key. The entry being edited is excluded by UUID.
 
-    subgraph Coordinator["المنسق الوسيط (Mediator)"]
-        MAIN["main.js"]
-    end
+### Issue codes
 
-    subgraph Validation_Layer["طبقة الفحص (Test / Validation Layer)"]
-        TEST["test.js (Pure Function Module)"]
-    end
+| Code | Meaning |
+| --- | --- |
+| `REQUIRED` | Brand or model is empty |
+| `UNKNOWN_BRAND` | Brand is absent from the validation catalog |
+| `UNKNOWN_MODEL` | Model does not belong to the selected brand |
+| `NOT_A_NUMBER` | A numeric value is not finite or cannot be converted |
+| `NEGATIVE` | A numeric value is less than zero |
+| `NOT_INTEGER` | Quantity has a fractional part |
+| `DUPLICATE_MODEL` | Another entry has the same normalized model |
+| `UNREADABLE` | Stored JSON is not a plain object |
+| `STORAGE_FAILURE` | The save operation did not complete |
 
-    subgraph Storage_Layer["طبقة الذاكرة والتخزين (Memory & Storage)"]
-        MEM["memory.js"]
-        STOR["storage.js (localStorage)"]
-    end
+## Public functions
 
-    UI -->|"أحداث / مدخلات النموذج"| MAIN
-    MAIN -->|"بيانات مفردة / مصفوفات / لقطات التزامن"| TEST
-    TEST -->|"نتيجة الفحص + التوجيه (data, issues, next/actions)"| MAIN
-    MAIN -->|"تحديث العرض / إبراز الأخطاء / فتح التعديل"| UI
-    MAIN -->|"حفظ / حذف / إعادة قراءة"| MEM
-    MEM <-->|"كتابة وتزامن"| STOR
-```
+### `checkSubmission(entryValues, allEntries, uuid, catalog)`
 
-### المبادئ الحاكمة:
-1. **النقاء التام (Module Purity)**:
-   - ملف `src/modules/test/test.js` لا يحتوي على أي جمل `import` تخص `memory.js` أو `ui.js` أو `storage.js`.
-   - لا توجد أي متغيرات حالة داخلية مغلقة (No Stateful Singletons) تؤثر على تكرار استدعاء الدوال.
-2. **الوسيط الأوحد (Single Mediator Pattern)**:
-   - `main.js` هو الجسر الوحيد الذي يجمع البيانات من المصادر، يمررها لوحدة الفحص، ويتخذ القرار التنفيذي بناءً على رد وحدة الفحص.
-3. **فصل الحكم عن التنفيذ (Separation of Decision and Execution)**:
-   - وحدة الفحص تصدر حكماً: `{ valid: false, issues: [...], next: "SHOW_ERRORS" }`.
-   - `main.js` يترجم هذا الحكم إلى: منع الحفظ + استدعاء `ui.showFieldErrors()`.
+Returns `{ data, issues, next }`, where `next` is `SAVE` or `SHOW_ERRORS`. `data` contains trimmed text fields and normalized numeric fields. Duplicate issues include `existingUUID` so the UI can offer to open the existing entry for editing.
 
----
+### `checkLoaded(entryRecord, catalog)`
 
-## 3. أكواد الأخطاء الموحدة (Standardized Issue Codes)
+Accepts `{ uuid, raw, parsed }` and returns `{ uuid, raw, data, issues, next }`. `next` is `RENDER` for valid data and `MARK_CORRUPTED` for invalid or unreadable data.
 
-تُعيد وحدة الفحص أكواداً ثابتة (String Literals)، بينما تتولى واجهة المستخدم `ui` ترجمتها أو عرض النصوص التفسيرية الإنجليزية المقابلة لها:
+### `checkLoadedAll(entryRecords, catalog)`
 
-| كود الخطأ (`code`) | الحقول المستهدفة | الشرط المنطقي | الرسالة التفسيرية الافتراضية للواجهة |
-|-------------------|------------------|---------------|--------------------------------------|
-| `REQUIRED` | `brand`, `model`, `price`, `quantity` | القيمة غير معرّفة (`undefined`)، أو `null`، أو نص فارغ بعد الـ `trim()`. | `"[Field] is required"` |
-| `NOT_A_NUMBER` | `price`, `quantity` | القيمة لا يمكن تحويلها لرقم محدود صالح، أو قيمتها `NaN`، أو ليست `Number.isFinite()`. | `"[Field] must be a valid number"` |
-| `NEGATIVE` | `price`, `quantity` | القيمة الرقمية `< 0`. | `"[Field] must be 0 or greater"` |
-| `NOT_INTEGER` | `quantity` | القيمة الرقمية تحتوي على كسور `!Number.isInteger(val)`. | `"[Field] must be a whole number"` |
-| `DUPLICATE_MODEL` | `brand`, `model` | تطابق زوج (العلامة والموديل) مع إدخال آخر مع استبعاد نفس الـ `uuid`. | `"This model already exists. You can edit the existing entry to update its data."` |
-| `UNREADABLE` | الإدخال ككل (`*`) | فشل فك ترميز الـ JSON من التخزين، أو الإدخال ليس كائناً (`typeof !== "object"`). | `"This entry is corrupted and cannot be read"` |
+Validates a startup batch and detects duplicate models across it. Every entry in a duplicate-model group is classified as corrupted so there is no implicit winner based on storage enumeration order.
 
----
+### `checkSync(snapshot)`
 
-## 4. الواجهات البرمجية المصدرة لوحدة الفحص (`test.js`)
+Accepts storage UUIDs, Memory UUIDs and values, corrupted UUIDs, and rendered rows. It returns `{ inSync, actions }`. Current action types are:
 
-تصدّر الوحدة **3 دوال فحص رئيسية** تغطي دورة حياة البيانات:
+- `REMOVE_DUPLICATE_ROW`: keep one rendered row for a repeated UUID.
+- `RELOAD`: read a key present only in storage, then validate it before placing it in Memory.
+- `RESTORE`: write a valid Memory entry whose storage key is missing back to storage.
+- `REMOVE_CORRUPTED`: remove a corrupted entry whose storage key disappeared.
+- `RENDER`: render a valid or corrupted item missing from the table, or restore the rendered values from Memory.
+- `REMOVE_ROW`: remove an orphan row with no data payload.
+- `ADD_AS_NEW`: validate an orphan row that still has a data payload, then preserve it under a new UUID as a valid or corrupted item.
 
-### 4.1 دالة فحص الإدخال والإرسال: `checkSubmission`
-تُستخدم عند الإضافة الجديدة، التعديل على صف موجود، أو حفظ إصلاح إدخال تالف.
+The checker only plans actions. `main.js` performs storage and UI work. The five-second reconciliation timer is owned by `main.js`; it skips overlapping cycles and cycles during saves or row editing.
 
-- **التوقيع**:
-  ```js
-  checkSubmission(entryValues, allEntries, uuid = null)
-  ```
-- **المعاملات**:
-  - `entryValues` (`object`): كائن البيانات المستخرج من النموذج `{ brand, model, price, quantity }`.
-  - `allEntries` (`Array<[uuid, object]>`): قائمة بجميع الإدخالات الصالحة المسجلة في الذاكرة لمقارنة التكرار.
-  - `uuid` (`string | null`): معرّف السجل الجاري تعديله (إن وجد). يُستثنى من فحص التكرار لمنع تعارض الصف مع نفسه.
-- **القواعد الداخلية المفحوصة**:
-  1. التحقق من الحقول الإلزامية (`brand`, `model`, `price`, `quantity`).
-  2. التحقق من صلاحية الأرقام والحد الأدنى للسعر والكمية (`>= 0`).
-  3. التحقق من كون الكمية عدداً صحيحاً (`Number.isInteger`).
-  4. التحقق من عدم تكرار الزوج `(brand, model)`:
-     - يتم الفحص بعد استدعاء `.trim()` وتحويل الأحرف لصغيرة `.toLowerCase()`.
-     - في حال وجود تطابق مع صف آخر غير المستثنى: يُدرج كود `DUPLICATE_MODEL`، ويُرفق في تفاصيل الخطأ الحقلان المسببان، مع الـ `existingUUID` للإدخال المتطابق.
-- **كائن الإرجاع**:
-  ```js
-  {
-    data: entryValues,
-    issues: [
-      {
-        field: "price",
-        code: "NEGATIVE",
-        message: "Price must be 0 or greater"
-      }
-    ],
-    next: "SAVE" | "SHOW_ERRORS"
-  }
-  ```
+## Startup, corruption, and repair
 
----
+1. `memory.initMemory()` reads storage into raw snapshots and does not place unchecked values in the Map.
+2. `main.js` calls `checkLoadedAll()`. Only `RENDER` entries enter the Map. Other entries are retained in the corrupted collection with raw text, parsed data when available, and issues.
+3. The UI renders valid entries normally and corrupted entries with a red row outline, a red outline and tooltip on the affected field/cell, and a corrupted-entry counter.
+4. The add form is disabled while the corrupted collection is non-empty. The user chooses which corrupted row to edit or delete; only one row can be in edit mode at a time.
+5. A successful repair is validated, persisted, moved from corrupted storage to the valid Map, and rendered. The add form is enabled when no corrupted entries remain.
+6. Unreadable JSON cannot be recovered from its raw text. Its UUID remains visible and the user can enter the required values again or delete it.
 
-### 4.2 دالة فحص البيانات المحملة: `checkLoaded`
-تُستدعى أثناء تشغيل التطبيق لكل إدخال مسترجع من التخزين عبر `loadData()`.
+## UI and accessibility
 
-- **التوقيع**:
-  ```js
-  checkLoaded(entryRecord)
-  ```
-- **المعاملات**:
-  - `entryRecord` (`object`):
-    ```js
-    {
-      uuid: "string",
-      raw: "string",           // النص الخام المخزن في localStorage
-      parsed: object | null    // نتيجة JSON.parse أو null عند الفشل
-    }
-    ```
-- **القواعد الداخلية المفحوصة**:
-  1. إذا كانت `parsed === null` أو ليست كائناً حقيقياً:
-     - يصدر كود `UNREADABLE`.
-     - يكون التوجيه `next: "MARK_CORRUPTED"`.
-  2. إذا كان الكائن موجوداً:
-     - تُفحص قيود الحقول (القيم الفارغة، الأرقام غير المحدودة، الأرقام السالبة، كسور الكمية).
-     - إذا وُجدت مخالفات: تُجمع في مصفوفة `issues` ويكون التوجيه `next: "MARK_CORRUPTED"`.
-     - إذا كانت البيانات سليمة تماماً: تكون `issues: []` والتوجيه `next: "RENDER"`.
-- **كائن الإرجاع**:
-  ```js
-  {
-    data: { uuid, values: parsed, raw },
-    issues: [...],
-    next: "RENDER" | "MARK_CORRUPTED"
-  }
-  ```
+- Both forms use `novalidate`; the runtime rules are authoritative.
+- Error outlines use the existing `--color-button-danger` token.
+- Invalid fields receive `aria-invalid` and `aria-describedby`; error tooltips use `role="tooltip"` and appear on focus/hover.
+- Duplicate submission feedback includes an action to edit the existing entry without resetting the add form.
+- The corrupted count is hidden when zero and displayed in the existing danger color when nonzero.
 
----
+## Boundaries
 
-### 4.3 دالة الفحص الدوري والمصالحة: `checkSync`
-تُستدعى كل 5 ثوانٍ بواسطة مؤقت موحد في `main.js` لمطابقة سلامة واتساق الطبقات الثلاث.
-
-- **التوقيع**:
-  ```js
-  checkSync(snapshot)
-  ```
-- **المعاملات**:
-  - `snapshot` (`object`):
-    ```js
-    {
-      storageUUIDs: string[],    // المعرفات الفعلية في localStorage بمفتاح "mob-inv:"
-      memoryUUIDs: string[],     // المعرفات الموجودة في كائن Map (randomMemory)
-      corruptedUUIDs: string[],  // المعرفات المصنفة كتالفة في الذاكرة
-      uiUUIDs: string[]          // المعرفات المستخرجة من صفوف DOM الجدول (data-uuid)
-    }
-    ```
-- **القاعدة النظرية الأساسية**:
-  - حالة التخزين الشاملة: $\text{Storage} = \text{Memory (Map)} \cup \text{Corrupted}$
-  - حالة شجرة العرض: $\text{UI Rows} = \text{Memory (Map)} \cup \text{Corrupted}$
-- **كائن الإرجاع**:
-  ```js
-  {
-    inSync: boolean,
-    actions: Array<{
-      type: "REMOVE_DUPLICATE_ROW" | "RELOAD" | "RESTORE" | "MARK_CORRUPTED" | "RENDER" | "REMOVE_ROW" | "ROW_COUNT_MISMATCH",
-      uuid?: string,
-      details?: any
-    }>
-  }
-  ```
-
----
-
-## 5. قواعد المصالحة الدورية وإجراءات التعارض (Reconciliation Rules)
-
-عند قيام `checkSync` بمقارنة اللقطة اللحظية، تطبق القواعد الإلزامية التالية بالترتيب:
-
-### 5.1 تكرار الـ UUID في الـ DOM (`REMOVE_DUPLICATE_ROW`)
-- **الحالة**: ظهور أكثر من وسم `<tr>` يحمل نفس قيمة `data-uuid` في جدول الـ DOM.
-- **بروتوكول المعالجة المعتمد**:
-  1. تقارن البيانات المعروضة في الصفين المتطابقين في المعرّف:
-  2. **إذا كانت البيانات متطابقة تماماً**:
-     - يُعتبر الصف مكرراً في العرض عن طريق الخطأ.
-     - **يتم تعليم كلا الصفين فوراً بالإطار الأحمر** (Border / Outline) مع ظهور رسالة واضحة: *"هذه البيانات موجودة بالفعل"*.
-     - يُزال الصف الزائد لاحقاً ليتبقى صف واحد سليم.
-  3. **إذا كانت البيانات مختلفة بين الصفين**:
-     - يتم الرجوع الفوري إلى المخزن الدائم (`localStorage` / `Map`) لقراءة البيانات المعتمدة المرتبطة بهذا المعرف.
-     - الصف الذي تطابق بياناته المخزن يظل معروضاً في مكانه.
-     - الصف الآخر الذي يحمل بيانات غير مطابقة:
-       - **تُحفظ بياناته على جنب مؤقتاً (Shelved)** في متغير احتجاز مؤقت لدورة فحص واحدة (5 ثوانٍ).
-       - يُحذف الصف المخالف من الـ DOM لمنع تعليق الواجهة.
-     - **خلال دورة الفحص التالية (بعد 5 ثوانٍ)**:
-       - إذا تطابقت مفاتيح الطبقات الثلاث: انتهى التعارض، والصف المحذوف كان عنصراً زائداً.
-       - إذا تبين أن صفوف الـ DOM أقل من عناصر `Map` بعنصر واحد:
-         - يؤخذ هذا العنصر الناقص وتقارن بياناته بالبيانات المحتجزة مؤقتاً.
-         - إذا تطابقت تماماً: يتم استنتاج أن هذا العنصر عُرض خطأً بالمعرف السابق، فيُعاد رسمه فوراً بمعرّفه الصحيح الأصلي.
-       - إذا كان العنصر موجوداً في `localStorage` ومفقوداً من `Map`: تُحدّث الذاكرة ويُعرض في الـ DOM.
-       - إذا كانت البيانات مختلفة بالكامل: تُعتمد بيانات الذاكرة الدائمة وتُهمل البيانات المحتجزة نهائياً.
-
-### 5.2 عنصر موجود في التخزين فقط (`RELOAD`)
-- **الحالة**: وجود `uuid` في `storageUUIDs` وغير موجود في `memoryUUIDs` أو `corruptedUUIDs`.
-- **الإجراء**: يقوم `main` باستدعاء `memory.reloadOne(uuid)` لتحميل الإدخال وفحصه بـ `checkLoaded` ثم إدراجه في القائمة المناسبة وتحديث الـ DOM، بدلاً من إعادة تهيئة التطبيق بالكامل (`init`) للحفاظ على استقرار حالة التعديل والقوائم.
-
-### 5.3 عنصر في الذاكرة سليم ومفقود من التخزين (`RESTORE`)
-- **الحالة**: وجود `uuid` في `memoryUUIDs` ومفقود من `storageUUIDs`.
-- **الإجراء**: إذا أثبت الفحص سلامته، يُعاد كتابته فوراً في التخزين (`storage.set`) ويُعرض في الـ DOM إن لم يكن معروضاً.
-- **تنبيه سلوكي مقصود**: إذا قام المستخدم بحذف العنصر يدوياً من تبويب متصفح آخر، فإن التبويب الحالي سيعيد استعادته إلى التخزين خلال دورة الفحص القادمة، لأن الذاكرة المحلية الحالية تعامل التعديل كبيانات معتمدة غير منقولة.
-
-### 5.4 عنصر في الذاكرة تالف ومفقود من التخزين (`MARK_CORRUPTED`)
-- **الحالة**: وجود `uuid` في `memoryUUIDs` ومفقود من التخزين وثبت تلف حقوله.
-- **الإجراء**: نقله لقائمة التالف في الذاكرة لتمكين المستخدم من مراجعته وإصلاحه.
-
-### 5.5 عنصر في الذاكرة أو التالف وغير معروض في الـ DOM (`RENDER`)
-- **الحالة**: وجود `uuid` في الذاكرة ولكن لا يوجد له صف مقابل في جدول الواجهة.
-- **الإجراء**: إصدار أمر عرض؛ إذا كان عنصراً سليماً يُعرض كصف عادي، وإذا كان تالفاً يُعرض كصف مميز بالإطار الأحمر.
-
-### 5.6 صف في الـ DOM لا يقابله أي أثر في الذاكرة أو التخزين (`REMOVE_ROW`)
-- **الحالة**: صف يتيم تماماً في الواجهة.
-- **الإجراء**: حذفه فوراً من الـ DOM وتنظيف شجرة العناصر.
-
----
-
-## 6. دورة حياة وإصلاح البيانات التالفة (Corrupted Entries Lifecycle)
-
-```mermaid
-stateDiagram-v2
-    [*] --> LoadPhase: فتح التطبيق
-    LoadPhase --> Evaluation: checkLoaded لكل عنصر
-    
-    Evaluation --> ValidState: بيانات سليمة
-    Evaluation --> CorruptedState: بيانات تالفة أو مكررة قديماً
-    
-    ValidState --> RenderNormal: عرض كصف عادي
-    
-    CorruptedState --> CorruptedStore: حفظ في قائمة التالف
-    CorruptedStore --> UI_Corrupted: تمييز بإطار أحمر + زيادة العداد
-    UI_Corrupted --> LockForm: تعطيل نموذج الإضافة (Fieldset Disabled)
-    
-    LockForm --> AutoEdit: فتح أول عنصر تالف في وضع التعديل تلقائياً
-    
-    AutoEdit --> UserAction: تفاعل المستخدم
-    
-    UserAction --> FixSubmit: تعديل وحفظ السجل
-    UserAction --> DeleteSubmit: حذف السجل
-    
-    FixSubmit --> ValidationCheck: checkSubmission
-    ValidationCheck --> AutoEdit: بيانات غير مقبولة (إبراز الأخطاء)
-    ValidationCheck --> SuccessFix: بيانات صحيحة
-    
-    SuccessFix --> RemoveFromCorrupted: حذفه من التالف وكتابته في التخزين
-    DeleteSubmit --> RemoveFromCorrupted: حذفه نهائياً من التخزين والتالف
-    
-    RemoveFromCorrupted --> DecrementCounter: إنقاص عداد التالف
-    
-    DecrementCounter --> CheckRemaining: هل تبقى عناصر تالفة؟
-    CheckRemaining --> AutoEdit: نعم (فتح العنصر التالف التالي)
-    CheckRemaining --> UnlockForm: لا (تفعيل نموذج الإضافة وإخفاء العداد)
-    
-    UnlockForm --> [*]
-```
-
-### 6.1 الكشف الأولي والتكرار في البيانات السابقة
-1. أثناء مرحلة `loadData()`، يتم فحص كل سجل عبر `checkLoaded`.
-2. يتم فحص مصفوفة السجلات السليمة الناتجة لكشف التكرار القديم:
-   - إذا وُجد سجلان قديمان يحملان نفس `(brand, model)` بمعرفين مختلفين، **يُعتبر السجل الأول سليماً، ويُصنف الثاني تلقائياً كعنصر تالف (`DUPLICATE_MODEL`)**.
-   - يدخل السجل المكرر فوراً ضمن مصفوفة التالف ليتم التعامل معه وتصحيحه.
-
-### 6.2 القيود الحاكمة لبيئة التلف
-1. **تعطيل نموذج الإضافة بالكامل**:
-   - يتم تغليف حقول `#add-form` داخل وسم `<fieldset id="add-fieldset">`.
-   - يتم تفعيل السمة `disabled` على الـ fieldset طالما كان عدد العناصر التالفة أكبر من صفر ($> 0$).
-   - يظهر تنبيه نصي أسفل النموذج: `"Fix or delete corrupted entries first."`.
-2. **الإصلاح التتابعي الفردي (Sequential Single Repair)**:
-   - لا يمكن تعديل أو إصلاح أكثر من سجل تالف واحد في نفس اللحظة.
-   - عند اكتمال التحميل ورصد عناصر تالفة، **يتحول أول عنصر تالف تلقائياً إلى وضع التعديل (Edit Mode)**.
-   - تظل بقية العناصر التالفة معروضة كصفوف بنمط القراءة العادي ولكن مع تمييزها بالكامل بالإطار الأحمر.
-   - عند نجاح حفظ الإصلاح أو قيام المستخدم بحذف العنصر، **يفتح العنصر التالف التالي تلقائياً في وضع التعديل**.
-   - عند وصول عداد التالف إلى الصفر، يتم تلقائياً إلغاء تعطيل نموذج الإضافة (`disabled = false`) وإخفاء عداد التالف.
-3. **حالة السجل غير القابل للقراءة (`UNREADABLE`)**:
-   - إذا كان السجل تلف نصه الـ JSON لدرجة استحالة تحليله ككائن، يتم رسم الصف التالف بحقول فارغة مع إظهار المعرف `uuid` ورسالة التلف في الخلية، ويُعرض زرا الحفظ والحذف لتمكين المستخدم من إعادة إدخال بياناته بالكامل أو محوه من قاعدة البيانات.
-
----
-
-## 7. متطلبات وتعديلات واجهة المستخدم (UI/UX Specifications)
-
-### 7.1 تعطيل التحقق المدمج للمتصفح (`novalidate`)
-- يُضاف الخيار `novalidate` بشكل صريح إلى كل من `#add-form` و `#edit-form`.
-- **الدافع التقني**: منع فقاعات التنبيه الافتراضية للمتصفح من حجب إرسال النموذج، لضمان تشغيل وحدة `test.js` بصفتها المرجع الوحيد والأعلى للحكم، مع رسم أطر الأخطاء والـ Tooltips الخاصة بنا.
-- السمات `required`, `min`, `step` تظل موجودة في الـ HTML كإشارات إرشادية لأنظمة الإدخال ولوحات مفاتيح الهواتف فقط.
-
-### 7.2 التمييز البصري واللوني للأخطاء
-- **المرجع اللوني الإلزامي**: يُمنع ابتكار درجات ألوان جديدة في ملفات CSS، وتُستخدم حصرياً القيمة المعتمدة مسبقاً لزر الحذف:
-  ```css
-  var(--color-button-danger) /* القيمة: #c92835 */
-  ```
-- **إطار الصف التالف**:
-  - الصنف: `.records-table__row--corrupted`
-  - التنسيق: `outline: 2px solid var(--color-button-danger);`
-- **إطار الخلية أو الحقل المخالف**:
-  - الصنف: `.records-table__cell--error` أو `.input-field--error`
-  - التنسيق: `outline: 2px solid var(--color-button-danger);`
-
-### 7.3 النوافذ المنبثقة التوضيحية (Tooltips) وسهولة الوصول (Accessibility)
-- لكل حقل أو خلية بها خطأ، يُنشأ عنصر تلميح صغير:
-  ```html
-  <span class="field-error-tooltip" role="tooltip" id="error-[fieldName]-[uuid]">
-    Price must be 0 or greater
-  </span>
-  ```
-- **الربط الإتاحي**:
-  - يتم تزويد عنصر الإدخال بـ `aria-invalid="true"`.
-  - يتم ربط الإدخال بالتلميح عبر `aria-describedby="error-[fieldName]-[uuid]"`.
-  - في خلايا العرض التالفة التي ليست مدخلات، تُمنح الخلية `tabindex="0"` ليتمكن مستخدمو لوحة المفاتيح وقارئات الشاشة من الانتقال إليها والاطلاع على سبب التلف.
-- **السلوك التفاعلي**: يظهر التلميح عند التحويم (`hover`) أو التركيز (`focus`)، ولا يرتبط بمؤقت زمني يجعله يختفي تلقائياً، بل يظل متاحاً طالما بقيت القيمة مخالفة.
-
-### 7.4 عداد العناصر التالفة
-- يُضاف عنصر مخصص `#corrupted-count` بجوار `#inventory-summary`.
-- النص النموذجي: `⚠ 2 corrupted entries.` (أو الصيغة المفردة عند وجود إدخال واحد).
-- التنسيق: خط ووزن مطابقان لملخص المخزون، بلون `var(--color-button-danger)`.
-- يكون مخفياً عبر السمة `hidden` عندما يكون عدد التالف صفراً.
-
-### 7.5 تجربة كشف التكرار اللحظي
-- عند محاولة المستخدم إدخال ماركة وموديل متطابقين مع سجل سابق:
-  - يُحاط حقلا الماركة والموديل بالإطار الأحمر.
-  - يظهر تلميح نصي: *"This model already exists. You can edit the existing entry to update its data."*.
-  - يتضمن التلميح زراً أو رابطاً صغيراً عند الضغط عليه ينتقل التركيز فوراً ويفتح السجل الموجود في وضع التعديل دون مسح ما تم كتابته في نموذج الإضافة.
-
----
-
-## 8. سجل القرارات المعمارية (Decisions Log)
-
-### أولاً: القرارات المحسومة والمتفق عليها نهائياً ✅
-
-1. **القرار #1 (`novalidate`)**:
-   - **الحالة**: تم الاتفاق والموافقة.
-   - **المضمون**: تفعيل `novalidate` على الفورمين وتجريد المتصفح من إيقاف الإرسال، وجعل `test.js` هو المصدر الحصري للفحص.
-2. **القرار #2 (مؤقت التزامن الموحد)**:
-   - **الحالة**: تم الاتفاق والموافقة.
-   - **المضمون**: إلغاء `setInterval` القديم في `memory.js`، وإنشاء مؤقت واحد كل 5 ثوانٍ في `main.js` يسحب اللقطة اللحظية المتزامنة للمصادر الثلاثة مع تخطي الدورة في حال وجود عملية تفاعلية جارية.
-3. **القرار #3 (تكرار الـ UUID في الـ DOM)**:
-   - **الحالة**: تم الاتفاق والموافقة بالصيغة المعدلة.
-   - **المضمون**: إذا تكرر الـ UUID بنفس البيانات، **يتم تعليم كلا الصفين بالأحمر** مع رسالة تحذير، وإذا اختلفت البيانات يتم مقارنتها بالتخزين واحتجاز البيانات غير المطابقة لدورة فحص واحدة لحل التعارض دون فقد البيانات.
-4. **القرار #4 (البيانات القديمة المكررة في الموديل)**:
-   - **الحالة**: تم الاتفاق والموافقة.
-   - **المضمون**: عند وجود سجلين قديمين بنفس الزوج `(brand, model)`، يُعتمد الأول كسليم، ويُصنف الثاني كعنصر تالف (`DUPLICATE_MODEL`) يوقف نموذج الإضافة حتى حله أو حذفه.
-5. **القرار (نقاء الوحدة وعدم استيراد الواجهة والذاكرة)**:
-   - **الحالة**: محسوم.
-   - **المضمون**: `test.js` وحدة pure بالكامل لا تستورد أحداً، وتتواصل فقط عبر وسائط الإدخال وقيم الإرجاع من خلال `main.js`.
-6. **القرار (المرجع اللوني)**:
-   - **الحالة**: محسوم.
-   - **المضمون**: استخدام `--color-button-danger` حصراً لكافة إشارات الأخطاء والأطر والعداد التالف.
-
----
-
-### ثانياً: النقاط والقرارات المطروحة للتأكيد النهائي 🔍
-
-| # | المسألة | الموقف والافتراض المقترح | الأثر البرمجي المترتب | حالة الحسم |
-|---|---------|--------------------------|----------------------|------------|
-| 5 | **القيم القديمة السالبة أو العشرية في الكمية أو الحقول الفارغة المخزنة مسبقاً** | تصنيفها مباشرة كعناصر تالفة (`corrupted`) بدلاً من محاولة تصحيحها تلقائياً أو تحميلها بصمت في الذاكرة. | ظهورها في عداد التالف وتعطيل نموذج الإضافة حتى يدخل المستخدم لتصحيحها أو حذفها. | **قيد النقاش للتأكيد** |
-| 6 | **قاعدة الاستعادة التلقائية من الذاكرة للتخزين (`RESTORE`)** | إذا وجد السجل في `Map` وفُقد من `localStorage`، يتم إعادة كتابته في التخزين تلقائياً. | استعادة العنصر حتى لو حُذف خارجياً من تبويب آخر خلال 5 ثوانٍ. | **قيد النقاش للتأكيد** |
-| 7 | **آلية المقارنة النصية للتكرار** | اعتماد الإزالة التامة للفراغات الجانبية `.trim()` والتحويل لحروف صغيرة غير حساسة لحالة الأحرف `.toLowerCase()`. | اعتبار `"iphone 17 "` و `"iPhone 17"` إدخالاً متطابقاً مكرراً. | **قيد النقاش للتأكيد** |
-| 8 | **اسم ومسار الوحدة** | الإبقاء على الملف في المسار القائم `src/modules/test/test.js` وتحديث وصفه في `README.md` بوصفه وحدة فحص وقت التشغيل والاتساق بدلاً من أداة اختبارات. | عدم تشتيت شجرة الملفات أو مسارات الاستيراد الحالية في `main.js`. | **قيد النقاش للتأكيد** |
-
----
-
-## 9. خطة التنفيذ الممنهجة (Implementation Roadmap)
-
-> **تنبيه**: لن يتم البدء في تنفيذ أي مرحلة أو تعديل أي سطر برمجي إلا بعد الحصول على الموافقة الصريحة لكل مرحلة.
-
-```mermaid
-flowchart LR
-    M1["المرحلة 1<br/>برمجة test.js<br/>(دوال الفحص النقية)"] --> M2["المرحلة 2<br/>تحديث memory.js<br/>(مخزن التالف والمؤقت)"]
-    M2 --> M3["المرحلة 3<br/>تحديث main.js<br/>(التنسيق والمزامنة)"]
-    M3 --> M4["المرحلة 4<br/>تحديث طبقة UI<br/>(الأطر والـ Tooltips)"]
-    M4 --> M5["المرحلة 5<br/>تحديث HTML و CSS<br/>(العناصر والأنماط)"]
-    M5 --> M6["المرحلة 6<br/>تحديث التوثيق والاختبار<br/>(README والمراجعة)"]
-```
-
-### تفصيل المراحل:
-1. **المرحلة 1 — كتابة وحدة الفحص (`src/modules/test/test.js`)**:
-   - بناء دوال `checkSubmission`, `checkLoaded`, `checkSync` والدوال المساعدة الداخلية `checkEntry`, `checkDuplicate`.
-   - التأكد من نقاء الوحدة واستقلالها بنسبة 100%.
-2. **المرحلة 2 — تجهيز طبقة البيانات والذاكرة (`src/modules/memory/memory.js`)**:
-   - إزالة الـ `setInterval` القديم.
-   - إضافة واجهات: `addCorrupted`, `removeFromCorrupted`, `getCorruptedEntries`, `getSnapshot`, `reloadOne`.
-   - تعديل `loadData` لتسليم البيانات الخام والمحللة لمنسق الفحص.
-3. **المرحلة 3 — ربط المنسق العام (`src/main.js`)**:
-   - تمرير مدخلات النماذج لوحدة الفحص قبل الحفظ.
-   - ضبط دالة `save` لتعيد حالة النجاح أو الفشل لمنع إعادة ضبط النموذج عند وجود أخطاء.
-   - إنشاء مؤقت المزامنة الموحد وتشغيل خوارزمية معالجة الـ `actions` الناتجة عن الفحص الدوري.
-4. **المرحلة 4 — تطوير واجهات وعناصر العرض (`ui.js`, `dom-renderer.js`, `dom-events.js`)**:
-   - دعم رسم الأطر الحمراء وتوليد التلميحات المنبثقة المرتبطة بـ ARIA.
-   - إدارة عداد العناصر التالفة وإلغاء/تفعيل حقول نموذج الإضافة.
-   - فتح العنصر التالف في وضع التعديل تتابعياً.
-5. **المرحلة 5 — تكامل هيكل الصفحة والأنماط (`index.html`, `table.css`, `form.css`)**:
-   - إضافة `novalidate` للنماذج.
-   - تغليف نموذج الإضافة بـ `<fieldset id="add-fieldset">`.
-   - إضافة عنصر عداد التالف `#corrupted-count`.
-   - تطبيق قواعد التنسيق باستخدام المتغير `--color-button-danger`.
-6. **المرحلة 6 — التوثيق والمراجعة النهائية (`README.md`)**:
-   - تدوين التغييرات في الوثائق الفنية وتحديث جداول المسؤوليات وقواعد التحقق.
-   - اختبار يدوي شامل لكافة سيناريوهات الإدخال والتلف والمزامنة والتكرار.
+- `memory.js` owns persistence, the valid Map, the corrupted collection, and snapshots of stored values.
+- `test.js` owns pure checks and action planning only.
+- `ui.js` and its DOM modules own row rendering, validation presentation, counter state, and form disabled state.
+- `main.js` coordinates results, persistence, and the single periodic reconciliation cycle.

@@ -22,6 +22,7 @@ export function createRecordRow(
 ) {
     const [uuid, entryValues] = entryData;
     const record = createRecordElement(uuid);
+    record.dataset.entryData = JSON.stringify(entryValues ?? {});
 
     appendRecordDataCells(record, fields, entryValues, mode, editConfiguration);
     appendRecordActionButtons(
@@ -73,6 +74,7 @@ function createEditableCell(field, value, editConfiguration) {
 function createDataCell(field) {
     const cell = cellTemplate.cloneNode(true);
     cell.dataset.label = field.label;
+    cell.dataset.field = field.name;
     return cell;
 }
 

@@ -7,9 +7,7 @@ const CATALOG_KEY_PREFIX = "DB:mob-inv:";
 const ENTRY_SCHEMA_KEY = `${CATALOG_KEY_PREFIX}entrySchema`;
 const LEGACY_ENTRY_FIELD_ORDER_KEY = `${CATALOG_KEY_PREFIX}entryFieldOrder`;
 const ENTRY_KEY_PREFIX_LENGTH = ENTRY_KEY_PREFIX.length;
-const NUMERIC_FIELDS = ["price", "quantity"];
-const storageUUIDs = [];
-const corruptedUUIDs = [];
+const corrupted = new Map();
 
 const BRAND_CATALOG_KEY = "brandDB";
 const MODEL_CATALOG_KEY = "modelDB";
@@ -93,15 +91,16 @@ const MODEL_SEED = [
 ];
 
 export async function initMemory() {
-    await loadData();
     await DB.removeDB(`${CATALOG_KEY_PREFIX}${BRAND_CATALOG_KEY}`);
     await DB.removeDB(`${CATALOG_KEY_PREFIX}${MODEL_CATALOG_KEY}`);
     await setCatalog(BRAND_CATALOG_KEY, BRAND_SEED);
     await setCatalog(MODEL_CATALOG_KEY, MODEL_SEED);
-    return [
-        await getCatalog(BRAND_CATALOG_KEY),
-        await getCatalog(MODEL_CATALOG_KEY),
-    ];
+    const [brands, models, entries] = await Promise.all([
+        getCatalog(BRAND_CATALOG_KEY),
+        getCatalog(MODEL_CATALOG_KEY),
+        loadStoredEntries(),
+    ]);
+    return { brands, models, entries };
 }
 
 export async function getCatalog(catalogKey) {
@@ -118,29 +117,84 @@ export async function setCatalog(catalogKey, catalogValue) {
     );
 }
 
-export async function loadData() {
+export async function loadStoredEntries() {
     const keys = (await storage.keys()).filter((key) =>
         key.startsWith(ENTRY_KEY_PREFIX),
     );
+    const storedEntries = [];
     for (const storageKey of keys) {
         const uuid = storageKey.slice(ENTRY_KEY_PREFIX_LENGTH);
-        let entryData = await storage.get(storageKey);
+        const raw = await storage.get(storageKey);
+        let parsed;
         try {
-            entryData = JSON.parse(entryData);
-            for (const fieldName of NUMERIC_FIELDS) {
-                const value = entryData[fieldName];
-                if (typeof value !== "string" || value.trim() === "") continue;
-                const numericValue = Number(value);
-                if (!Number.isFinite(numericValue)) {
-                    throw new TypeError(`Invalid numeric value for ${fieldName}`);
-                }
-                entryData[fieldName] = numericValue;
-            }
-            randomMemory.set(uuid, entryData);
-        } catch (error) {
-            corruptedUUIDs.push(uuid);
+            parsed = JSON.parse(raw);
+        } catch {
+            parsed = null;
         }
+        storedEntries.push({ uuid, raw, parsed });
     }
+    return storedEntries;
+}
+
+// Compatibility name retained for older callers. Startup uses the explicit
+// raw-data loader above so validation happens before any entry enters memory.
+export async function loadData() {
+    return loadStoredEntries();
+}
+
+export async function reloadOne(uuid) {
+    const raw = await storage.get(`${ENTRY_KEY_PREFIX}${uuid}`);
+    let parsed;
+    try {
+        parsed = JSON.parse(raw);
+    } catch {
+        parsed = null;
+    }
+    return { uuid, raw, parsed };
+}
+
+export async function getValidationCatalog() {
+    const [brands, modelGroups] = await Promise.all([
+        getCatalog(BRAND_CATALOG_KEY),
+        getCatalog(MODEL_CATALOG_KEY),
+    ]);
+    const catalog = {};
+    for (const brand of brands ?? []) {
+        catalog[brand] =
+            modelGroups?.find((group) => Object.hasOwn(group, brand))?.[brand] ?? [];
+    }
+    return catalog;
+}
+
+export function putInMap(uuid, entryData) {
+    randomMemory.set(uuid, { ...entryData });
+}
+
+export function addCorrupted(uuid, raw, issues, data = null) {
+    randomMemory.delete(uuid);
+    corrupted.set(uuid, { raw, issues, data });
+}
+
+export function removeFromCorrupted(uuid) {
+    corrupted.delete(uuid);
+}
+
+export function getCorruptedEntries() {
+    return Array.from(corrupted, ([uuid, entry]) => ({
+        uuid,
+        raw: entry.raw,
+        issues: entry.issues,
+        data: entry.data,
+    }));
+}
+
+export async function getSnapshot() {
+    const storageEntries = await loadStoredEntries();
+    return {
+        storage: new Map(storageEntries.map((entry) => [entry.uuid, entry])),
+        map: new Map(randomMemory),
+        corrupted: new Map(corrupted),
+    };
 }
 
 export async function getModelsByBrand(brandName) {
@@ -170,6 +224,23 @@ export async function getAll() {
         uuid,
         { ...entryValues },
     ]);
+}
+
+export function getEntry(uuid) {
+    return getOne(uuid);
+}
+
+export async function getAllEntries() {
+    return getAll();
+}
+
+export async function commitEntry(uuid, entryData) {
+    try {
+        await upsert(uuid, entryData);
+        return true;
+    } catch {
+        return false;
+    }
 }
 
 export async function getEntrySchema() {
@@ -236,33 +307,27 @@ export function getOne(uuid) {
 }
 
 export async function clear() {
-    const uuids = [...randomMemory.keys()];
-    for (const uuid of uuids) {
-        await storage.remove(`${ENTRY_KEY_PREFIX}${uuid}`);
+    const keys = (await storage.keys()).filter((key) =>
+        key.startsWith(ENTRY_KEY_PREFIX),
+    );
+    for (const key of keys) {
+        await storage.remove(key);
     }
     randomMemory.clear();
+    corrupted.clear();
 }
 
 export async function removeOne(uuid) {
     await storage.remove(`${ENTRY_KEY_PREFIX}${uuid}`);
     randomMemory.delete(uuid);
+    corrupted.delete(uuid);
 }
 
 export function getCorruptedUUIDs() {
-    return [...corruptedUUIDs];
+    return [...corrupted.keys()];
 }
 
 export async function uuidsFromMemoryAndStorage() {
-    return [[...randomMemory.keys()], [...storageUUIDs]];
+    const storedEntries = await loadStoredEntries();
+    return [[...randomMemory.keys()], storedEntries.map(({ uuid }) => uuid)];
 }
-
-async function getKeysFromStorage() {
-    storageUUIDs.length = 0;
-    storageUUIDs.push(
-        ...(await storage.keys())
-            .filter((key) => key.startsWith(ENTRY_KEY_PREFIX))
-            .map((key) => key.slice(ENTRY_KEY_PREFIX_LENGTH)),
-    );
-}
-
-setInterval(getKeysFromStorage, 5000);

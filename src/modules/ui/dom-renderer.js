@@ -9,10 +9,12 @@ const brandSelectMount = document.querySelector("#brand-select-mount");
 const inventorySummary = document.querySelector("#inventory-summary");
 const inventoryEmpty = document.querySelector("#inventory-empty");
 const inventoryTable = document.querySelector(".records-table");
+const corruptedSummary = document.querySelector("#corrupted-count");
+const addFieldset = document.querySelector("#add-fieldset");
 let dataFields = [];
 
-export function initTable(allEntries, storedEntrySchema = {}) {
-    const schema = deriveEntrySchema(allEntries, storedEntrySchema);
+export function initTable(allEntries, storedEntrySchema = {}, schemaEntries = allEntries) {
+    const schema = deriveEntrySchema(schemaEntries, storedEntrySchema);
     dataFields = deriveRenderableFields(schema.fields);
     renderTableHeader(dataFields);
     return schema;
@@ -36,8 +38,9 @@ export function showAll(allEntries) {
     updateInventorySummary();
 }
 
-export function showRecord(entryData, record) {
+export function showRecord(entryData, record, issues = []) {
     const updatedRecord = createRecordRow(entryData, dataFields, "view");
+    applyRecordIssues(updatedRecord, issues);
     if (record) {
         record.replaceWith(updatedRecord);
     } else {
@@ -46,10 +49,92 @@ export function showRecord(entryData, record) {
     updateInventorySummary();
 }
 
+export function showCorruptedRecord(entry) {
+    const updatedRecord = createRecordRow(
+        [entry.uuid, entry.data ?? {}],
+        dataFields,
+        "view",
+    );
+    updatedRecord.classList.add("records-table__row--corrupted");
+    applyRecordIssues(updatedRecord, entry.issues ?? []);
+    if (entry.issues?.some((entryIssue) => entryIssue.field === "*")) {
+        const identifier = document.createElement("span");
+        identifier.className = "records-table__corruption-id";
+        identifier.textContent = `UUID: ${entry.uuid}`;
+        updatedRecord.querySelector(".records-table__actions")?.prepend(identifier);
+    }
+    const previousRecord = findRecord(entry.uuid);
+    if (previousRecord) previousRecord.replaceWith(updatedRecord);
+    else recordsBody.appendChild(updatedRecord);
+    updateInventorySummary();
+}
+
 export function removeRecord(record) {
     if (!record) return;
     record.remove();
     updateInventorySummary();
+}
+
+export function removeRows(uuid) {
+    for (const record of findRecords(uuid)) removeRecord(record);
+}
+
+export function removeDuplicateRows(uuid) {
+    const duplicateRows = findRecords(uuid);
+    for (const duplicate of duplicateRows.slice(1)) duplicate.remove();
+    updateInventorySummary();
+}
+
+export function getRowSnapshot() {
+    return [...recordsBody.querySelectorAll(".records-table__row")].map((record) => {
+        let data = null;
+        try {
+            data = JSON.parse(record.dataset.entryData ?? "null");
+        } catch {
+            data = null;
+        }
+        return { uuid: record.dataset.uuid, data };
+    });
+}
+
+export function showValidationIssues(form, issues) {
+    clearValidationIssues(form);
+    for (const entryIssue of issues) {
+        const control = [...form.elements].find(
+            (element) => element.name === entryIssue.field,
+        );
+        if (control) {
+            control.classList.add("input-field--error");
+            control.setAttribute("aria-invalid", "true");
+            const tooltip = createErrorTooltip(entryIssue);
+            tooltip.id = `form-error-${entryIssue.field}-${crypto.randomUUID()}`;
+            control.setAttribute("aria-describedby", tooltip.id);
+            control.insertAdjacentElement("afterend", tooltip);
+        } else if (entryIssue.field === "*") {
+            const tooltip = createErrorTooltip(entryIssue);
+            tooltip.classList.add("field-error-tooltip--form");
+            form.prepend(tooltip);
+        }
+    }
+    const firstInvalid = form.querySelector('[aria-invalid="true"]');
+    firstInvalid?.focus({ preventScroll: true });
+}
+
+export function clearValidationIssues(form) {
+    for (const control of form.elements) {
+        control.classList.remove("input-field--error");
+        control.removeAttribute("aria-invalid");
+        control.removeAttribute("aria-describedby");
+    }
+    form.querySelectorAll(".field-error-tooltip").forEach((tooltip) => tooltip.remove());
+}
+
+export function updateCorruptedState(count) {
+    if (corruptedSummary) {
+        corruptedSummary.hidden = count === 0;
+        corruptedSummary.textContent = `⚠ ${count} corrupted ${count === 1 ? "entry" : "entries"}.`;
+    }
+    if (addFieldset) addFieldset.disabled = count > 0;
 }
 
 export function createModelSelect(models, currentSelect, context) {
@@ -72,7 +157,7 @@ export function createModelSelect(models, currentSelect, context) {
     return modelSelect;
 }
 
-export function edit(entryData, optionGroups, record) {
+export function edit(entryData, optionGroups, record, issues = []) {
     if (!record) return;
     const sourceControls = new Map(
         [...addForm.elements]
@@ -83,6 +168,7 @@ export function edit(entryData, optionGroups, record) {
         sourceControls,
         optionGroups,
     });
+    applyRecordIssues(editRecord, issues);
     record.replaceWith(editRecord);
     updateInventorySummary();
     return editRecord;
@@ -187,4 +273,70 @@ function updateInventorySummary() {
     }.`;
     inventoryEmpty.hidden = entryCount > 0;
     inventoryTable.hidden = entryCount === 0;
+}
+
+function findRecord(uuid) {
+    return findRecords(uuid)[0] ?? null;
+}
+
+function findRecords(uuid) {
+    return [...recordsBody.querySelectorAll(".records-table__row")].filter(
+        (record) => record.dataset.uuid === uuid,
+    );
+}
+
+function applyRecordIssues(record, issues) {
+    for (const entryIssue of issues) {
+        record.classList.add("records-table__row--corrupted");
+        const actionsCell = record.querySelector(".records-table__actions");
+        const fieldCell = [...record.querySelectorAll(".records-table__cell")].find(
+            (cell) => cell.dataset.field === entryIssue.field,
+        );
+        const target = entryIssue.field === "*" ? actionsCell : fieldCell ?? actionsCell;
+        if (!target) continue;
+        target.classList.add("records-table__cell--error");
+        target.tabIndex = 0;
+        const tooltip = createErrorTooltip(entryIssue);
+        tooltip.id = `row-error-${record.dataset.uuid}-${entryIssue.field}`;
+        target.setAttribute("aria-describedby", tooltip.id);
+        const control = target.querySelector("input, select, textarea");
+        if (control) {
+            control.classList.add("input-field--error");
+            control.setAttribute("aria-invalid", "true");
+            control.setAttribute("aria-describedby", tooltip.id);
+        }
+        target.appendChild(tooltip);
+    }
+}
+
+function createErrorTooltip(entryIssue) {
+    const tooltip = document.createElement("span");
+    tooltip.className = "field-error-tooltip";
+    tooltip.setAttribute("role", "tooltip");
+    tooltip.appendChild(document.createTextNode(issueMessage(entryIssue)));
+    if (entryIssue.existingUUID) {
+        const action = document.createElement("button");
+        action.type = "button";
+        action.className = "field-error-tooltip__action";
+        action.dataset.openExisting = entryIssue.existingUUID;
+        action.textContent = "Edit existing entry";
+        tooltip.appendChild(action);
+    }
+    return tooltip;
+}
+
+function issueMessage(entryIssue) {
+    const fieldLabel = getFieldLabel(entryIssue.field);
+    switch (entryIssue.code) {
+        case "REQUIRED": return `${fieldLabel} is required.`;
+        case "NOT_A_NUMBER": return `${fieldLabel} must be a valid number.`;
+        case "NEGATIVE": return `${fieldLabel} must be 0 or greater.`;
+        case "NOT_INTEGER": return `${fieldLabel} must be a whole number.`;
+        case "DUPLICATE_MODEL": return "This model already exists. Edit the existing entry to update its data.";
+        case "UNKNOWN_BRAND": return "Choose a brand from the available list.";
+        case "UNKNOWN_MODEL": return "Choose a model that belongs to the selected brand.";
+        case "UNREADABLE": return "This entry is corrupted and cannot be read.";
+        case "STORAGE_FAILURE": return "The entry could not be saved. Check browser storage and try again.";
+        default: return `${fieldLabel} is invalid.`;
+    }
 }

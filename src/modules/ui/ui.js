@@ -6,8 +6,9 @@ export function initUI(
     allEntries,
     brands,
     storedEntrySchema,
+    schemaEntries = allEntries,
 ) {
-    const entrySchema = render.initTable(allEntries, storedEntrySchema);
+    const entrySchema = render.initTable(allEntries, storedEntrySchema, schemaEntries);
     renderAll(allEntries);
     render.initSelects(brands);
     domEV.initEvents(logicFunctions);
@@ -22,12 +23,40 @@ export function renderRecord(entryData, record) {
     render.showRecord(entryData, record);
 }
 
+export function renderCorruptedRecord(entry) {
+    render.showCorruptedRecord(entry);
+}
+
 export function removeRecord(record) {
     render.removeRecord(record);
 }
 
-export function convertToEditMode(entryData, catalogs, record) {
-    return render.edit(entryData, catalogs, record);
+export function removeRows(uuid) {
+    render.removeRows(uuid);
+}
+
+export function removeDuplicateRows(uuid) {
+    render.removeDuplicateRows(uuid);
+}
+
+export function getRowSnapshot() {
+    return render.getRowSnapshot();
+}
+
+export function showValidationIssues(form, issues) {
+    render.showValidationIssues(form, issues);
+}
+
+export function clearValidationIssues(form) {
+    render.clearValidationIssues(form);
+}
+
+export function updateCorruptedState(count) {
+    render.updateCorruptedState(count);
+}
+
+export function convertToEditMode(entryData, catalogs, record, issues = []) {
+    return render.edit(entryData, catalogs, record, issues);
 }
 
 export function createModelSelect(models, currentSelect, context) {

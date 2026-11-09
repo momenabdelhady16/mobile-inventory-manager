@@ -19,8 +19,43 @@
 }
 
 .records-table__cell {
+    position: relative;
     height: 40px;
     padding: 0.75rem 0.25rem;
+}
+
+.records-table__row--corrupted {
+    outline: 2px solid var(--color-button-danger);
+    outline-offset: -2px;
+    border-radius: 0.25rem;
+}
+
+.records-table__cell--error {
+    outline: 2px solid var(--color-button-danger);
+    outline-offset: -2px;
+}
+
+.records-table__cell--error:hover .field-error-tooltip,
+.records-table__cell--error:focus .field-error-tooltip,
+.records-table__actions:hover .field-error-tooltip,
+.records-table__actions:focus .field-error-tooltip {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    display: block;
+    width: max-content;
+    background-color: green;
+}
+
+.records-table__corruption-id {
+    color: var(--color-button-danger);
+    font-size: var(--font-size-xs);
+}
+
+.corrupted-count {
+    color: var(--color-button-danger);
+    font-size: var(--font-size-sm);
+    font-weight: 600;
 }
 
 .input-field--edit {
@@ -36,6 +71,7 @@
 }
 
 .records-table__actions {
+    position: relative;
     display: flex;
     align-items: center;
     gap: var(--gap-3);

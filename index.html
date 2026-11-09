@@ -48,7 +48,8 @@
         </header>
         <main class="site-main">
             <div id="input-section" class="form-section">
-                <form id="add-form" class="inventory-form">
+                <form id="add-form" class="inventory-form" novalidate>
+                    <fieldset id="add-fieldset" class="inventory-form__fieldset">
                     <div class="inventory-form__field">
                         <label class="inventory-form__label" for="add-brand"
                             >Brand</label
@@ -143,16 +144,18 @@
                             Add
                         </button>
                     </div>
+                    </fieldset>
                 </form>
             </div>
             <div id="output-section" class="records-section">
                 <p id="inventory-summary" class="inventory-summary">
                     0 inventory entries.
                 </p>
+                <p id="corrupted-count" class="corrupted-count" hidden></p>
                 <p id="inventory-empty" class="inventory-empty">
                     No mobiles to show!
                 </p>
-                <form id="edit-form"></form>
+                <form id="edit-form" novalidate></form>
                 <table class="records-table" hidden>
                     <thead class="records-table__head">
                         <tr class="records-table__header-row">

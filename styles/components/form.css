@@ -5,7 +5,14 @@
     gap: var(--gap-3);
 }
 
+.inventory-form__fieldset {
+    display: contents;
+    min-width: 0;
+    border: 0;
+}
+
 .inventory-form__field {
+    position: relative;
     display: flex;
     flex-direction: column;
     gap: var(--gap-1);
@@ -20,6 +27,7 @@
 }
 
 .input-field {
+    position: relative;
     width: 100%;
     min-width: 0;
     padding: 0.5rem 0.75rem;
@@ -34,6 +42,78 @@
         border-color: var(--color-border-input-focus);
         outline: 1px solid var(--color-focus-ring);
     }
+}
+
+.input-field:hover,
+.input-field:focus,
+.input-field:active {
+    transform: none;
+    transition: none;
+}
+
+.input-field--error {
+    outline: 2px solid var(--color-button-danger);
+    outline-offset: 1px;
+}
+
+.input-field--error:focus {
+    border-color: var(--color-button-danger);
+    outline: 2px solid var(--color-button-danger);
+    outline-offset: 1px;
+}
+
+.input-field--error,
+.input-field--error:hover,
+.input-field--error:focus,
+.input-field--error:active {
+    transform: none;
+    translate: none;
+    transition: none;
+    animation: none;
+}
+
+.field-error-tooltip {
+    position: absolute;
+    z-index: 5;
+    display: none;
+    max-width: min(18rem, 80vw);
+    padding: 0.4rem 0.6rem;
+    border-radius: var(--radius);
+    background: var(--color-button-danger);
+    color: var(--color-text-inverse);
+    font-size: var(--font-size-xs);
+    line-height: 1.4;
+    text-align: left;
+}
+
+.input-field--error:focus + .field-error-tooltip,
+.input-field--error:hover + .field-error-tooltip,
+.field-error-tooltip:has(.field-error-tooltip__action),
+.field-error-tooltip--form {
+    display: block;
+}
+
+.inventory-form__field > .field-error-tooltip {
+    position: absolute;
+    top: 100%;
+    left: 0;
+}
+
+.field-error-tooltip__action {
+    display: block;
+    margin-top: 0.25rem;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.field-error-tooltip--form {
+    position: static;
+    grid-column: 1 / -1;
 }
 
 .inventory-form__field--actions {

@@ -22,6 +22,7 @@ export function initEvents({
 
     addForm.addEventListener("change", async (event) => {
         if (event.target.tagName !== "SELECT") return;
+        clearControlIssue(event.target);
         await updateDependentSelects(
             event.target,
             addForm,
@@ -31,6 +32,12 @@ export function initEvents({
     });
 
     addForm.addEventListener("reset", async () => {
+        addForm.querySelectorAll(".field-error-tooltip").forEach((tooltip) => tooltip.remove());
+        for (const control of addForm.elements) {
+            control.classList.remove("input-field--error");
+            control.removeAttribute("aria-invalid");
+            control.removeAttribute("aria-describedby");
+        }
         const modelSelect = addForm.querySelector("#add-model");
         await createModelSelect("", modelSelect, "add");
     });
@@ -38,8 +45,21 @@ export function initEvents({
     addForm.addEventListener("submit", async (event) => {
         event.preventDefault();
         const entryData = readFormValues(event.currentTarget);
-        await save(entryData);
-        addForm.reset();
+        if (await save(entryData)) addForm.reset();
+    });
+
+    addForm.addEventListener("click", async (event) => {
+        const openButton = event.target.closest("[data-open-existing]");
+        if (!openButton) return;
+        const uuid = openButton.dataset.openExisting;
+        const record = [...recordsBody.querySelectorAll(".records-table__row")].find(
+            (candidate) => candidate.dataset.uuid === uuid,
+        );
+        if (!record) return;
+        if (editingRecord) {
+            await cancel(editingRecord.dataset.uuid, editingRecord);
+        }
+        editingRecord = await edit(uuid, record);
     });
 
     editForm.addEventListener("submit", async (event) => {
@@ -48,8 +68,7 @@ export function initEvents({
         if (!record) return;
         const uuid = record.dataset.uuid;
         const entryData = readFormValues(event.currentTarget);
-        await save(entryData, uuid, record);
-        editingRecord = undefined;
+        if (await save(entryData, uuid, record)) editingRecord = undefined;
     });
 
     recordsBody.addEventListener("click", async (event) => {
@@ -62,7 +81,12 @@ export function initEvents({
         const uuid = record.dataset.uuid;
 
         if (actionButton.matches(".records-table__action--delete")) {
+            if (editingRecord && editingRecord !== record) {
+                await cancel(editingRecord.dataset.uuid, editingRecord);
+                editingRecord = undefined;
+            }
             await deleteEntry(uuid, record);
+            if (editingRecord === record) editingRecord = undefined;
         } else if (actionButton.matches(".records-table__action--edit")) {
             if (editingRecord) {
                 await cancel(editingRecord.dataset.uuid, editingRecord);
@@ -78,6 +102,7 @@ export function initEvents({
         if (event.target.tagName !== "SELECT") return;
         const record = event.target.closest("tr");
         if (!record) return;
+        clearControlIssue(event.target);
 
         await updateDependentSelects(
             event.target,
@@ -87,6 +112,17 @@ export function initEvents({
         );
         updateEditActionLabels(record);
     });
+}
+
+function clearControlIssue(control) {
+    control.classList.remove("input-field--error");
+    control.removeAttribute("aria-invalid");
+    control.removeAttribute("aria-describedby");
+    const container = control.parentElement;
+    container?.classList.remove("records-table__cell--error");
+    container?.removeAttribute("aria-describedby");
+    container?.removeAttribute("tabindex");
+    container?.querySelectorAll(".field-error-tooltip").forEach((tooltip) => tooltip.remove());
 }
 
 async function updateDependentSelects(
